@@ -1,0 +1,72 @@
+//! Breadth-first search over inputs, from one state of the console.
+//!
+//! One move is one choice of controller 1's buttons, held for a whole frame. States are the bytes
+//! of their savestates and nothing less: two are the same only if every byte is. What each answer
+//! means is written at `Verdict`; docs/search.md says what is proved and what is assumed.
+//!
+//! The way the work is divided follows RATNes (https://github.com/mikolalysenko/ratnes, MIT): the
+//! search keeps a record of every frame that it ran, and a small separate checker reads the record.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod beam;
+pub mod bfs;
+pub mod check;
+pub mod frame;
+pub mod hash;
+pub mod rules;
+pub mod store;
+pub mod table;
+pub mod tree;
+pub mod wide;
+
+use rules::Cond;
+
+pub struct Query {
+    /// The buttons allowed in a frame, as $4218 shows them.
+    pub moves: Vec<u16>,
+    /// A state wins if all of these hold,
+    pub goals: Vec<Cond>,
+    /// and none of these. No input may pass through a state where one of these holds.
+    pub avoids: Vec<Cond>,
+    /// The longest input to try, in frames.
+    pub depth: u64,
+    /// The most states to keep.
+    pub max_states: usize,
+}
+
+/// Where one move from one state led.
+#[derive(Clone, Copy)]
+pub enum End {
+    /// To a state that is to be avoided.
+    Cut,
+    /// To the goal.
+    Hit,
+    /// To the state of this number.
+    Next(usize),
+}
+
+/// One state's part of the record. Edge j is for move j. State 0 is the start.
+pub struct Row {
+    /// Moves on the way here that found it first.
+    pub depth: u64,
+    pub edges: Vec<End>,
+}
+
+/// "Input" here means a list of moves from the query, each held for one whole frame, that passes
+/// through no state to be avoided. Goals are looked at when a frame ends, and at the start.
+#[derive(Clone)]
+pub enum Verdict {
+    /// This input wins, and no shorter input does.
+    Found(Vec<u16>),
+    /// No input of the query's depth or less wins.
+    NotWithin,
+    /// No input of any length wins: every state that can be reached was tried.
+    Never,
+    /// The search stopped at its limit of states. No input of this many frames or less wins;
+    /// nothing is said about longer ones.
+    GaveUp(u64),
+    /// The record does not support an answer. This says nothing about the game.
+    Broken,
+}

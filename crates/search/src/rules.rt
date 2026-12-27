@@ -1,0 +1,86 @@
+//! Conditions on WRAM. Looking at it has no effect on the console.
+#![dialect(Rust)]
+
+use codec::Bytes;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Op {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// One to three bytes of WRAM, low byte first, of which only the bits in `mask` count.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Place {
+    /// From 0 for $7E0000. Addresses wrap at 128 KiB.
+    pub at: u32,
+    pub size: u8,
+    pub mask: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cond {
+    pub place: Place,
+    pub op: Op,
+    pub value: u32,
+}
+
+/// Avoiding comes first: a state that is both is `Avoid`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Class {
+    Avoid,
+    Win,
+    Live,
+}
+
+pub fn value(wram: &Bytes, place: &Place) -> u32 {
+    let at = place.at as usize;
+    let mut v = wram.get(at & 0x1FFFF) as u32;
+    if place.size >= 2 {
+        v = v | ((wram.get(at.wrapping_add(1) & 0x1FFFF) as u32) << 8);
+    }
+    if place.size >= 3 {
+        v = v | ((wram.get(at.wrapping_add(2) & 0x1FFFF) as u32) << 16);
+    }
+    v & place.mask
+}
+
+pub fn holds(wram: &Bytes, c: &Cond) -> bool {
+    let v = value(wram, &c.place);
+    match c.op {
+        Op::Eq => v == c.value,
+        Op::Ne => v != c.value,
+        Op::Lt => v < c.value,
+        Op::Le => v <= c.value,
+        Op::Gt => v > c.value,
+        Op::Ge => v >= c.value,
+    }
+}
+
+pub fn classify(wram: &Bytes, goals: &[Cond], avoids: &[Cond]) -> Class {
+    for i in 0..avoids.len() {
+        if holds(wram, &avoids[i]) {
+            return Class::Avoid;
+        }
+    }
+    for i in 0..goals.len() {
+        if !holds(wram, &goals[i]) {
+            return Class::Live;
+        }
+    }
+    Class::Win
+}
+
+/// Several places as one number, the first the most significant. Only the low 64 bits are kept.
+pub fn score(wram: &Bytes, places: &[Place]) -> u64 {
+    let mut total: u64 = 0;
+    for i in 0..places.len() {
+        let bits = (places[i].size & 3) as u32 * 8;
+        total = (total << bits) | value(wram, &places[i]) as u64;
+    }
+    total
+}

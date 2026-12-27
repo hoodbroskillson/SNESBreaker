@@ -1,0 +1,62 @@
+-- What the checker establishes about the record of a search, whatever made the record.
+-- After crates/exact/specs/Graph.antt of RATNes (MIT, Copyright (c) 2026 Mikola Lysenko).
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.search.types use End, Row, Verdict
+from RattleGenerated.Prelude use List, [], Some, length, ◌∷◌, ◌≡◌, ⊤
+from native.List use get_elem?
+
+-- State `id` is on record, at `depth` moves or fewer.
+abbrev pub Target : List Row → ℕ → ℕ → Type 0
+Target rows id depth =
+    (r : Row) × (get_elem? rows id ≡ Some r) × (r.depth ≤ depth)
+
+abbrev pub Safe : List Row → ℕ → End → Type 0
+Safe rows d End.Cut = ⊤
+Safe rows d End.Hit = ⊥
+Safe rows d (End.Next k) = Target rows k d
+
+abbrev pub Covered : List Row → List End → ℕ → ℕ → Type 0
+Covered rows edges j d =
+    (e : End) × (get_elem? edges j ≡ Some e) × Safe rows d e
+
+-- The first n moves from this state were tried, and none of them won.
+abbrev pub Complete : List Row → Row → ℕ → Type 0
+Complete rows r n = (j : ℕ) → j < n → Covered rows r.edges j (r.depth + 1)
+
+abbrev pub Scanned : List Row → ℕ → ℕ → ℕ → Type 0
+Scanned rows moves limit n =
+    (i : ℕ) (r : Row) → i < n → get_elem? rows i ≡ Some r →
+    r.depth < limit → Complete rows r moves
+
+abbrev pub Closed : List Row → ℕ → ℕ → Type 0
+Closed rows moves limit = Target rows 0 0 × Scanned rows moves limit (length rows)
+
+abbrev pub Seen : List Row → ℕ → ℕ → Type 0
+Seen rows moves n =
+    (i : ℕ) (r : Row) → i < n → get_elem? rows i ≡ Some r → Complete rows r moves
+
+abbrev pub Whole : List Row → ℕ → Type 0
+Whole rows moves = Target rows 0 0 × Seen rows moves (length rows)
+
+abbrev pub Arc : List Row → ℕ → ℕ → ℕ → End → Type 0
+Arc rows moves id j to =
+    (r : Row) × (get_elem? rows id ≡ Some r) × (j < moves) × (get_elem? r.edges j ≡ Some to)
+
+-- Only the very last move may win, and it has to.
+abbrev pub Walk : List Row → ℕ → ℕ → List ℕ → Type 0
+Walk rows moves id [] = ⊥
+Walk rows moves id (p ∷ ps) =
+    (to : End) × Arc rows moves id p to ×
+    elim to [
+      End.Cut ↦ ⊥
+    | End.Hit ↦ ps ≡ []
+    | End.Next k ↦ Walk rows moves k ps
+    ]
+
+abbrev pub Checked : List Row → ℕ → ℕ → Verdict → Type 0
+Checked rows moves depth (Verdict.Found path) =
+    Walk rows moves 0 path × Closed rows moves (length path - 1)
+Checked rows moves depth Verdict.NotWithin = Closed rows moves depth
+Checked rows moves depth Verdict.Never = Whole rows moves
+Checked rows moves depth (Verdict.GaveUp d) = Closed rows moves d
+Checked rows moves depth Verdict.Broken = ⊤

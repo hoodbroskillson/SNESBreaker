@@ -1,0 +1,22 @@
+//! One frame, as a player and a movie count them: until vertical blank begins.
+#![dialect(Rust)]
+
+use snes::{Input, Output, Snes};
+
+/// More steps than any frame has: a PAL frame is 425,568 clocks, and only a few steps a line take
+/// less than six.
+const MOST_STEPS: u32 = 400_000;
+
+/// Plays up to and including the step in which vertical blank begins, the buttons held throughout
+/// and RESET, if any, pressed in the first step. False if no frame ended.
+pub fn frame(snes: &mut Snes, input: &Input, out: &mut Output) -> bool {
+    let mut now = *input;
+    for _ in 0..MOST_STEPS {
+        snes.cycle(&now, out);
+        now.reset = false;
+        if out.frame {
+            return true;
+        }
+    }
+    false
+}
