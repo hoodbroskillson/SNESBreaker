@@ -1,4 +1,4 @@
-"""A small assembler for the SPC700, for the instructions that driver.spc uses.
+"""A small assembler for the SPC700, for the instructions that driver.asm uses.
 
 One instruction a line, `name:` labels, `name = value` constants, `.byte`, `.word`; `;` starts a comment.
 A direct page operand is written plain, an absolute one with `!`, as in the maker's manual.

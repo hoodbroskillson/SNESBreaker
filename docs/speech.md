@@ -12,7 +12,7 @@ while it runs.
 |---|---|
 | `podcast.txt` | the script |
 | `voice.py` | words to speech sounds, lengths and pitches, by a dictionary and rules; tables of resonances |
-| `driver.spc` | the synthesiser, for the SPC700; its first lines say how it works |
+| `driver.asm` | the synthesiser, for the SPC700; its first lines say how it works |
 | `player.s` | the main processor's half: hands over the driver, then draws |
 | `cart.s` | a cartridge that only copies `payload.bin` to $7F0000 and enters it |
 

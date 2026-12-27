@@ -1,4 +1,4 @@
-"""Turns English text into the bytes that driver.spc speaks.
+"""Turns English text into the bytes that driver.asm speaks.
 
 Words become ARPAbet sounds with the CMU Pronouncing Dictionary (pip install cmudict) and the list
 EXTRA; sounds become steps of resonance frequencies and loudness by the tables below. The resonances
@@ -311,7 +311,7 @@ def image(stream, speakers=(MARIO, LUIGI)):
     """What to load at BASE in the sound RAM, which is also where it starts."""
     if not _samples:
         _samples.extend(samples())
-    text = open(os.path.join(HERE, "driver.spc")).read()
+    text = open(os.path.join(HERE, "driver.asm")).read()
     names = dict(stream=0x4000, sounds=0x4000, speakers=0x4000, directory=0x4000)
     code, labels = spcasm.assemble(text, BASE, names)
     at = names["speakers"] = BASE + len(code)
