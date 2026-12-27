@@ -22,9 +22,10 @@ from play import WATCHED, Mario, after, finish, hold, menus
 
 STEP = 6          # frames between two looks at where he is
 SOON = 10         # looks: who dies within this many was as good as dead
+WORN = 8          # tries from one state
 SPAN = 20         # looks before going back to another state
 PADS = [(RIGHT | Y, 6), (RIGHT | Y | B, 6), (LEFT | Y, 2), (LEFT | Y | B, 2), (0, 2), (B, 1), (RIGHT, 1),
-        (DOWN, 0.3), (UP, 0.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1)]
+        (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1)]
 
 
 class Place:
@@ -58,11 +59,12 @@ class Explorer:
         return place
 
     def note(self, console, mario, pads):
-        """Keeps the state if the place is new, or if he came there sooner."""
-        key = mario.x // 16, mario.y // 16, bool(mario.in_air)
+        """Keeps the state if the place is new, or if he came there sooner, or if many tries from the
+        one kept led nowhere. In front of a boss, places differ by where the boss is as well."""
+        key = mario.x // 16, mario.y // 16, bool(mario.in_air), mario.boss()
         with self.lock:
             old = self.places.get(key)
-            if old and len(old.pads) <= len(pads):
+            if old and len(old.pads) <= len(pads) and (old.tries < WORN or old.tries % WORN):
                 return
             self.names += 1
             path = os.path.join(self.folder, str(self.names))
@@ -70,7 +72,9 @@ class Explorer:
         with self.lock:
             place = Place(path, pads, mario.x)
             if old:
-                place.tries, place.deaths = old.tries // 2, old.deaths // 2
+                # A shorter way there gives it new worth. Another state for a worn place does not.
+                share = 2 if len(pads) < len(old.pads) else 1
+                place.tries, place.deaths = old.tries // share, old.deaths // share
             self.places[key] = place
 
     def work(self, number):
@@ -102,7 +106,7 @@ class Explorer:
         start = os.path.join(self.folder, "0")
         console.save_file(start)
         mario = Mario(console.step(0, 0))
-        self.places[(mario.x // 16, mario.y // 16, False)] = Place(start, [], mario.x)
+        self.places[(mario.x // 16, mario.y // 16, False, None)] = Place(start, [], mario.x)
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
             thread.start()

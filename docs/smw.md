@@ -110,8 +110,12 @@ of the level that he has been in, goes back to them again and again, and presses
 | Yoshi's Island 3 | `explore.py`, two runs of two to three minutes | 3234, 3156 |
 | Yoshi's Island 3 | `play.py --along` the second of these, `--beam 40`, 324 s | 2056 |
 | Yoshi's Island 4 | `explore.py`, about a minute and a half | 2262 |
+| Iggy's Castle, with the fight | `explore.py`, some minutes | 4002 |
 
-`tools/smw/yoshis-island-2-to-4.sbm` is all of it in one movie of 10765 frames, from power on to the map,
-where Mario stands before Iggy's Castle, with 7E1F2E (exits found) at 3. Threads share the explorer's
+`tools/smw/first-world.sbm` is all of it in one movie of 17245 frames: from power on, by way of Yoshi's
+Island 2, 3 and 4 and Iggy's Castle, to the map beyond, with 7E1F2E (exits found) at 4. In front of a boss
+the explorer also tells places apart by the block on which the boss stands. Without that it won the fight
+once in three runs; with it, three times in three from the same state, in 5 to 30 seconds.
+Threads share the explorer's
 work, so two runs with one seed differ; the movies do not. In Yoshi's Island 4 `--along` did not work: its
 states gather in the water at x = 600 hex and none gets out.
