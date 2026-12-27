@@ -27,7 +27,11 @@ program receive data, and the player sends a jump over the end of its receiver (
 through the boot program at $FFC0.
 
 Tested by putting the payload and the program counter into a savestate of Yoshi's Island 2: the console goes over
-to the podcast. That is a forced start. It does not show that the game can be brought there by its controllers.
+to the podcast. That is a forced start.
+
+It has also been reached from power on by a movie of controller input alone, made with `tools/smw/ace.py` and played
+on branch `claude/project-thread-g2l66g`, whose `docs/ace.md` says what that rests on. The podcast begins after 7889
+frames and runs to its end. This was on the model only, never on a console.
 
 ## How well it speaks
 
