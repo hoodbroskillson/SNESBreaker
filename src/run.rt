@@ -18,6 +18,8 @@ pub struct Options {
     pub region: String,
     pub peek: Vec<u64>,
     pub hash: bool,
+    /// Frames after which a picture is written too, as FILE.FRAME.png.
+    pub shots: Vec<u64>,
     pub trace: u64,
     pub on: PowerOn,
 }
@@ -36,6 +38,7 @@ impl Options {
             region: String::new(),
             peek: Vec::new(),
             hash: false,
+            shots: Vec::new(),
             trace: 0,
             on: PowerOn::nominal(false),
         }
@@ -66,6 +69,7 @@ impl Options {
         };
         match name {
             "--frames" => self.frames = n,
+            "--shot" => self.shots.push(n),
             "--trace" => self.trace = n,
             "--peek" => self.peek.push(n & 0x1FFFF),
             "--power-on-wram" => self.on.wram = (n & 0xFF) as u8,
@@ -229,6 +233,12 @@ pub fn run(options: &Options) -> bool {
             }
         }
         frame += 1;
+        if options.shots.contains(&frame) {
+            let path = format!("{}.{}.png", options.png, frame);
+            if !write(&path, &png::encode(&colours(&out.video.pixels), 512, 240)) {
+                return false;
+            }
+        }
     }
     report(options, &snes, &out, &sound)
 }

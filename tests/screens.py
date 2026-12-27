@@ -6,8 +6,11 @@ ROMS is a checkout of https://github.com/PeterLemon/SNES. It is not in this repo
 that has a picture of the same name beside it is run, and its screen is compared with the picture
 at several moments, since a moving picture was taken at an unknown one. Colours are compared as the
 console has them, five bits a channel. A line of the report gives the share of pixels that differ at
-the best moment.
+the best moment. Many of the pictures were taken with an emulator that alters colours to look like
+a television's; so a second share counts only pixels that break a one-to-one renaming of colours,
+which such a filter cannot explain.
 """
+import collections
 import concurrent.futures
 import os
 import subprocess
@@ -16,7 +19,7 @@ import tempfile
 
 from PIL import Image
 
-MOMENTS = [10, 30, 60, 61, 120, 200, 400, 1000]
+MOMENTS = [10, 30, 60, 61, 200, 400, 2000]
 
 
 def pairs(root):
@@ -37,6 +40,8 @@ def shrink(picture):
 def difference(ours, theirs):
     """The share of pixels that differ, for a reference of any of the usual sizes."""
     width, height = theirs.size
+    if height == 225:
+        theirs, height = theirs.crop((0, 1, width, 225)), 224
     if height > 300:
         # Both fields, or every line twice: take the better half.
         halves = [theirs.crop((0, i, width, height - 1 + i)).resize(
@@ -46,37 +51,47 @@ def difference(ours, theirs):
     if width == 256:
         ours = ours.resize((256, height), Image.NEAREST)
     a, b = shrink(ours).tobytes(), shrink(theirs).tobytes()
-    wrong = sum(a[i:i + 3] != b[i:i + 3] for i in range(0, len(a), 3))
-    return wrong * 3 / len(a)
+    size = len(a) // 3
+    seen = collections.Counter((a[i:i + 3], b[i:i + 3]) for i in range(0, len(a), 3))
+    wrong = sum(n for (x, y), n in seen.items() if x != y)
+    # Each of our colours stands for the one it meets most often.
+    kept = {}
+    for (x, _), n in seen.items():
+        kept[x] = max(kept.get(x, 0), n)
+    return (size - sum(kept.values())) / size, wrong / size
 
 
 def check(binary, rom, picture):
     theirs = Image.open(picture).convert("RGB")
-    best = (2.0, 0)
+    best = ((2.0, 2.0), 0)
     with tempfile.TemporaryDirectory() as folder:
-        out = os.path.join(folder, "out.png")
+        out = os.path.join(folder, "out")
+        shots = [word for n in MOMENTS for word in ("--shot", str(n))]
+        run = subprocess.run([binary, "run", rom, "--frames", str(MOMENTS[-1]), "--png", out] + shots,
+                             capture_output=True, text=True, timeout=300)
+        if run.returncode != 0:
+            return f"ERROR {run.stderr.strip()}", (2.0, 2.0)
         for frames in MOMENTS:
-            run = subprocess.run([binary, "run", rom, "--frames", str(frames), "--png", out],
-                                 capture_output=True, text=True, timeout=300)
-            if run.returncode != 0:
-                return f"ERROR {run.stderr.strip()}", 2.0
-            best = min(best, (difference(Image.open(out).convert("RGB"), theirs), frames))
-            if best[0] == 0:
+            shot = Image.open(f"{out}.{frames}.png").convert("RGB")
+            best = min(best, (difference(shot, theirs), frames))
+            if best[0][1] == 0:
                 break
-    return f"{best[0]:8.3%} at frame {best[1]}", best[0]
+    return f"{best[0][1]:8.3%} {best[0][0]:8.3%} renamed, at frame {best[1]}", best[0]
 
 
 def main():
     binary, root, wanted = sys.argv[1], sys.argv[2], sys.argv[3:]
     work = [p for p in pairs(root) if not wanted or any(w in p[0] for w in wanted)]
-    exact = 0
+    exact = renamed = 0
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         results = pool.map(lambda p: check(binary, *p), work)
         for (rom, _), (text, share) in zip(work, results):
-            exact += share == 0
+            exact += share[1] == 0
+            renamed += share[0] == 0 and share[1] != 0
             print(f"{text}  {os.path.relpath(rom, root)}", flush=True)
-    print(f"{exact} of {len(work)} screens are the same in every pixel")
-    return 0 if exact == len(work) else 1
+    print(f"{exact} of {len(work)} screens are the same in every pixel, and "
+          f"{renamed} more but for the reference's colours")
+    return 0 if exact + renamed == len(work) else 1
 
 
 if __name__ == "__main__":

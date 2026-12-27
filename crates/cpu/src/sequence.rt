@@ -4,7 +4,7 @@
 use crate::address;
 use crate::decode::*;
 use crate::execute;
-use crate::{Cpu, Hardware, Pins};
+use crate::{Cpu, FLAG_I, Hardware, Pins};
 
 fn read(addr: u32) -> Pins {
     Pins { addr, data: 0, write: false, valid: true, program: false }
@@ -152,7 +152,14 @@ pub fn step(cpu: &mut Cpu, data: u8) {
         U_MIO => execute::modify_memory(cpu),
         U_VL => cpu.ptr = data as u32,
         U_VH => cpu.ptr = put(cpu.ptr, 1, data),
-        U_SH | U_SL | U_SCH | U_SCL | U_SB | U_SBN | U_SP => cpu.s = pushed(cpu),
+        U_SH | U_SL | U_SCH | U_SCL | U_SB | U_SBN => cpu.s = pushed(cpu),
+        U_SP => {
+            cpu.s = pushed(cpu);
+            // IRQ is off before the vector is read, or the same request would be taken twice.
+            if cpu.op == OP_HWI || cpu.op == OP_BRK || cpu.op == OP_COP {
+                cpu.p = cpu.p | FLAG_I;
+            }
+        }
         U_LL | U_LH | U_LCL | U_LCH | U_LB | U_LBN | U_LP => {
             cpu.s = pulled(cpu);
             execute::pulled_byte(cpu, micro, data);
