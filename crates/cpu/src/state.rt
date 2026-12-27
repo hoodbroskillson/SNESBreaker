@@ -102,7 +102,7 @@ pub fn load(cpu: &mut Cpu, from: &mut Reader)
     cpu.opr = from.u32();
     cpu.ptr = from.u32();
     cpu.dat = from.u16();
-    cpu.held = from.u32();
+    cpu.held = from.below_u32(0x1000000);
     cpu.hw = hardware_of(from.below(3));
     cpu.nmi_prev = from.bool();
     cpu.nmi_pending = from.bool();

@@ -108,7 +108,7 @@ pub struct Cpu {
     due: bool,
 
     /// Holds of every state that this crate can make, so a savestate can refuse all others.
-    ghost fits: { (mode < 64) × (step < 16) },
+    ghost fits: { (mode < 64) × (step < 16) × (held < 2 ^ 24) },
 }
 
 impl Cpu {
@@ -157,7 +157,10 @@ impl Cpu {
     }
 
     /// Where the program is: bank and address of the next program byte.
-    pub fn program_address(&self) -> u32 {
+    pub fn program_address(&self) -> u32
+        ensures place { result ≡ bit_or (self.now.pbr * 2 ^ 16) self.now.pc }
+        ensures bus { result < 2 ^ 24 }
+    {
         address::bank(self.pbr, self.pc)
     }
 
@@ -171,7 +174,16 @@ impl Cpu {
     }
 
     /// The access of the current cycle, a pure function of the state.
-    pub fn pins(&self) -> Pins {
+    pub fn pins(&self) -> Pins
+        ensures bus { result.addr < 2 ^ 24 }
+        ensures fetch {
+            self.now.phase ≡ types.Fetch →
+            result ≡ record {
+                addr = bit_or (self.now.pbr * 2 ^ 16) self.now.pc;
+                «data» = 0; write = false; valid = true; program = true;
+            }
+        }
+    {
         match self.phase {
             Phase::Fetch => Pins {
                 addr: self.program_address(),
@@ -185,7 +197,15 @@ impl Cpu {
     }
 
     /// Finishes the current cycle. `data` is the byte on the data bus.
-    pub fn clock(&mut self, data: u8, lines: Lines) {
+    pub fn clock(&mut self, data: u8, lines: Lines)
+        ensures lines { (self.new.nmi_prev ≡ lines.nmi) × (self.new.irq_line ≡ lines.irq) }
+        ensures reset {
+            lines.reset ≡ true →
+            (self.new.phase ≡ types.Exec) × (self.new.hw ≡ types.Reset) × (self.new.step ≡ 0)
+            × (self.new.e ≡ true) × (self.new.pbr ≡ 0) × (self.new.dbr ≡ 0) × (self.new.d ≡ 0)
+            × (self.new.due ≡ false) × (self.new.nmi_pending ≡ false)
+        }
+    {
         let due = self.due;
         self.held = self.pins().addr;
         match self.phase {
@@ -218,7 +238,9 @@ impl Cpu {
 
     /// Notes the lines as this cycle ends, for the next cycle to act on.
     /// NMI is an edge; IRQ is a level that the I flag masks.
-    fn sample(&mut self, lines: Lines) {
+    fn sample(&mut self, lines: Lines)
+        ensures latches { (self.new.nmi_prev ≡ lines.nmi) × (self.new.irq_line ≡ lines.irq) }
+    {
         if lines.nmi && !self.nmi_prev {
             self.nmi_pending = true;
         }
@@ -238,7 +260,13 @@ impl Cpu {
         self.enter_hardware();
     }
 
-    fn enter_hardware(&mut self) {
+    fn enter_hardware(&mut self)
+        ensures enters {
+            self.new ≡ record self.old {
+                phase = types.Exec; mode = types.decode-MODE_HWI; op = types.decode-OP_HWI; step = 0;
+            }
+        }
+    {
         self.mode = decode::MODE_HWI;
         self.op = decode::OP_HWI;
         self.step = 0;
@@ -246,7 +274,14 @@ impl Cpu {
     }
 
     /// The registers that RESET forces. A, X, Y keep their low bytes.
-    fn reset(&mut self) {
+    fn reset(&mut self)
+        ensures lines { (self.new.nmi_prev ≡ self.old.nmi_prev) × (self.new.irq_line ≡ self.old.irq_line) }
+        ensures forced {
+            (self.new.phase ≡ types.Exec) × (self.new.hw ≡ types.Reset) × (self.new.step ≡ 0)
+            × (self.new.e ≡ true) × (self.new.pbr ≡ 0) × (self.new.dbr ≡ 0) × (self.new.d ≡ 0)
+            × (self.new.due ≡ false) × (self.new.nmi_pending ≡ false)
+        }
+    {
         self.e = true;
         self.p = (self.p | FLAG_M | FLAG_X | FLAG_I) & !FLAG_D;
         self.d = 0;
@@ -261,7 +296,11 @@ impl Cpu {
 
     /// What the mode bits force on the registers: 8-bit index registers have no high byte, and
     /// emulation mode has an 8-bit A and index registers and its stack in page 1.
-    fn normalize(&mut self) {
+    fn normalize(&mut self)
+        ensures only {
+            self.new ≡ record self.old { p = self.new.p; s = self.new.s; x = self.new.x; y = self.new.y; }
+        }
+    {
         if self.e {
             self.p = self.p | FLAG_M | FLAG_X;
             self.s = 0x0100 | (self.s & 0xFF);

@@ -1,4 +1,5 @@
-//! The picture unit's part of a savestate. The picture is not in it.
+//! The picture unit's part of a savestate. The picture is not in it, nor is VRAM, which the
+//! console saves with the other memories.
 #![dialect(Rust)]
 
 use crate::{Matrix, Ppu};
@@ -69,7 +70,6 @@ pub fn save(ppu: &Ppu, out: &mut Vec<u8>) {
     put_bool(out, ppu.range_over);
     put_bool(out, ppu.time_over);
     put_u16(out, ppu.mosaic_line);
-    ppu.vram.save(out);
 }
 
 pub fn load(ppu: &mut Ppu, from: &mut Reader) {
@@ -101,7 +101,6 @@ pub fn load(ppu: &mut Ppu, from: &mut Reader) {
     ppu.cgram_second = from.bool();
     ppu.cgram_latch = from.u8();
     load_beam(ppu, from);
-    ppu.vram.load(from);
 }
 
 fn load_beam(ppu: &mut Ppu, from: &mut Reader) {

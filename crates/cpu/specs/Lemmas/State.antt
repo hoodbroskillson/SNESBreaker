@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.codec.specs.Lemmas.RoundTrip use
-    bind-below, bind-bool, bind-u16, bind-u32, bind-u8, good
+    bind-below, bind-below_u32, bind-bool, bind-u16, bind-u32, bind-u8, good
 from Rattle.cpu.specs.State use
     Valid, decode_cpu, encode_cpu, phase_of, phase_tag, hardware_of, hardware_tag
 from Rattle.cpu.types use Cpu, Exec, Fetch, Hardware, Irq, Nmi, Phase, Reset
@@ -47,7 +47,7 @@ again c rest (a, x, y, s, d, pc, mode, step, opr, ptr, dat, held) =
         bind-u32 _ c.opr _ opr,
         bind-u32 _ c.ptr _ ptr,
         bind-u16 _ c.dat _ dat,
-        bind-u32 _ c.held _ held,
+        bind-below_u32 16777216 _ c.held _ held omega,
         bind-below 3 _ (hardware_tag c.hw) _ (hardware-small c.hw),
         phase-again,
         hardware-again)

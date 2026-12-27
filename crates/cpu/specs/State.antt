@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
 from Rattle.codec.specs use
-    Source, and_then, decode_below, decode_bool, decode_u16, decode_u32, decode_u8,
+    Source, and_then, decode_below, decode_below_u32, decode_bool, decode_u16, decode_u32, decode_u8,
     encode_bool, encode_u16, encode_u32, encode_u8
 from Rattle.cpu.types use Cpu, Exec, Fetch, Hardware, Irq, Nmi, Phase, Reset
 from std.List use List, ◌++◌
@@ -42,7 +42,7 @@ Valid c =
   × (c.opr < 2 ^ 32)
   × (c.ptr < 2 ^ 32)
   × (c.dat < 2 ^ 16)
-  × (c.held < 2 ^ 32)
+  × (c.held < 16777216)
 
 abbrev pub encode_cpu : Cpu → List ℕ
 encode_cpu c =
@@ -89,7 +89,7 @@ decode_cpu from =
   and_then (decode_u32 from) λ opr_read from.
   and_then (decode_u32 from) λ ptr_read from.
   and_then (decode_u16 from) λ dat_read from.
-  and_then (decode_u32 from) λ held_read from.
+  and_then (decode_below_u32 16777216 from) λ held_read from.
   and_then (decode_below 3 from) λ hw_read from.
   and_then (decode_bool from) λ nmi_prev_read from.
   and_then (decode_bool from) λ nmi_pending_read from.

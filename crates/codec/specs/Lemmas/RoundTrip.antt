@@ -110,3 +110,9 @@ pub and_then-pair : {A B : Type 0} (a : A) (s : Source) (next : A → Source →
   and_then (a, s) next ≡ next a s
 unfolding and_then
 and_then-pair _ _ _ = refl
+
+pub bind-below_u32 : {B : Type 0} (limit : ℕ) (next : ℕ → Source → B) (v : ℕ) (rest : List ℕ) →
+  v < limit → limit ≤ 2 ^ 32 →
+  and_then (decode_below_u32 limit (good (encode_u32 v ++ rest))) next ≡ next v (good rest)
+bind-below_u32 limit next v rest h small =
+  and_then-is _ v (good rest) next (below_u32-again limit v rest h small)

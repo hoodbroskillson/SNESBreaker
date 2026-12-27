@@ -4,7 +4,7 @@
 
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.codec.specs.Lemmas.RoundTrip use
-    bind-below, bind-bool, bind-u16, bind-u32, bind-u8, good
+    bind-below, bind-below_u32, bind-bool, bind-u16, bind-u32, bind-u8, good
 from Rattle.spc.specs.State use
     Valid, decode_spc, encode_spc
 from Rattle.spc.types use Spc

@@ -64,7 +64,7 @@ state-load-returns-clause-reads known =
         sym known.u32-opr.ensures.reads,
         sym known.u32-ptr.ensures.reads,
         sym known.u16-dat.ensures.reads,
-        sym known.u32-held.ensures.reads,
+        sym known.below_u32-held.ensures.reads,
         sym known.below-2.ensures.reads,
         known.hardware_of-hw.ensures.of,
         sym known.bool-nmi_prev.ensures.reads,
@@ -88,4 +88,4 @@ state-save-returns-clause-reads_back known rest =
      known.ranges.cpu-opr,
      known.ranges.cpu-ptr,
      known.ranges.cpu-dat,
-     known.ranges.cpu-held)
+     known.ranges.cpu-invariant.fits.2)

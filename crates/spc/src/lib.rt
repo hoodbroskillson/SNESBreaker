@@ -101,7 +101,12 @@ impl Spc {
     }
 
     /// The access of the current cycle, a pure function of the state.
-    pub fn pins(&self) -> Pins {
+    pub fn pins(&self) -> Pins
+        ensures fetch {
+            self.now.fetching ≡ true →
+            result ≡ record { addr = self.now.pc; «data» = 0; write = false; valid = true; }
+        }
+    {
         if self.fetching {
             Pins { addr: self.pc, data: 0, write: false, valid: true }
         } else {

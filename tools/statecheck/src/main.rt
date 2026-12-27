@@ -1,0 +1,275 @@
+//! statecheck: is a savestate the whole state?
+//!
+//!     statecheck ROM FRAMES EVERY LIVES LONG [PAL]
+//!
+//! It runs ROM for FRAMES frames. In three checks a second console, which has another past and
+//! so holds other values in every field, loads a state and has to go on exactly as the first one:
+//!
+//! - every EVERY steps, for LIVES steps, comparing the output of each step and the state at the end;
+//! - once in LONG checks to the end of the run, comparing the state once a frame too, and the
+//!   picture from the first whole frame on;
+//! - and damaged states: a refused one has to leave the console as it was, and an accepted one has
+//!   to be what is saved again, and to run.
+//!
+//! It prints how often each kind of moment was saved in, since a kind that never came up was not
+//! checked. The exit status is 1 at the first difference.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod boot;
+
+use boot::BOOT;
+use cart::Cart;
+use snes::{Input, Output, PowerOn, Snes, state};
+use std::process::ExitCode;
+
+/// The buttons at a step: any function will do, if every console gets the same.
+fn buttons(step: u64) -> Input {
+    let n = (step >> 12) as u32;
+    let pads = n.wrapping_mul(0x9E3779B1) >> 16;
+    Input { pads: [pads as u16, (pads as u16).rotate_left(5)], reset: step == 700_003 }
+}
+
+fn console(image: &[u8], pal: bool, other: bool) -> Snes {
+    let header = cart::identify(image);
+    let mut on = PowerOn::nominal(pal != other);
+    if other {
+        on = PowerOn { a: 0x5AA5, x: 0x77, y: 0x88, wram: 0xE7, sound_ram: 0x3C, vram: 0x99, ..on };
+        on.apu_hz = 1030000;
+        on.apu_phase = 77;
+    }
+    Snes::power_on(Cart::new(image, header.board, header.save_size), BOOT, &on)
+}
+
+struct Other {
+    snes: Snes,
+    out: Output,
+    /// When it was loaded, and when to compare it.
+    from: u64,
+    until: u64,
+    /// Frames begun since then: the picture of the first is not whole.
+    frames: u32,
+}
+
+struct Random {
+    seed: u64,
+}
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.seed >> 20
+    }
+}
+
+fn first_difference(a: &[u8], b: &[u8]) -> String {
+    for i in 0..a.len().min(b.len()) {
+        if a[i] != b[i] {
+            return format!("byte {} is {:02X}, not {:02X}", i, b[i], a[i]);
+        }
+    }
+    format!("lengths {} and {}", a.len(), b.len())
+}
+
+/// Damages a state in one of several ways and tries to load it.
+fn damage(good: &[u8], random: &mut Random, victim: &mut Snes, counts: &mut [u64; 2]) -> Option<String> {
+    let mut bytes = good.to_vec();
+    match random.next() % 8 {
+        0 => {
+            bytes.truncate((random.next() as usize) % bytes.len());
+        }
+        1 => bytes.push(0),
+        n => {
+            // Mostly among the registers, which come first.
+            let within = if n == 2 { bytes.len() } else { 1700 };
+            for _ in 0..(random.next() % 3 + 1) {
+                let at = (random.next() as usize) % within;
+                bytes[at] = (random.next() >> 7) as u8;
+            }
+        }
+    }
+    let before = state::save(victim);
+    if !state::load(victim, &bytes) {
+        counts[0] += 1;
+        let after = state::save(victim);
+        if after != before {
+            return Some(format!("a refused state changed the console: {}", first_difference(&before, &after)));
+        }
+        return None;
+    }
+    counts[1] += 1;
+    let after = state::save(victim);
+    if after.len() != bytes.len() || !same_but_dead(&bytes, &after) {
+        return Some(format!("an accepted state reads back otherwise: {}", first_difference(&bytes, &after)));
+    }
+    let mut out = Output::new(false);
+    for step in 0..3000 {
+        victim.cycle(&buttons(step), &mut out);
+    }
+    None
+}
+
+/// Fields that do not matter at the time are written as 0, so a damaged one may read back as 0.
+fn same_but_dead(from: &[u8], to: &[u8]) -> bool {
+    for i in 0..from.len() {
+        if from[i] != to[i] && to[i] != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+struct Run {
+    a: Snes,
+    out: Output,
+    others: Vec<Other>,
+    spare: Vec<Snes>,
+    step: u64,
+    kinds: [u64; 8],
+    compared: u64,
+}
+
+impl Run {
+    fn note(&mut self) {
+        let m = state::moment(&self.a);
+        let kinds = [m.dma, m.hdma, m.multiplying, m.dividing, m.reading_pads, m.refresh, m.instruction, true];
+        for i in 0..8 {
+            if kinds[i] {
+                self.kinds[i] += 1;
+            }
+        }
+    }
+
+    /// Loads the state of now into another console. `lives` is for how many steps to compare them.
+    fn fork(&mut self, lives: u64, picture: bool) -> Option<String> {
+        self.note();
+        let bytes = state::save(&self.a);
+        let mut snes = self.spare.pop()?;
+        if !state::load(&mut snes, &bytes) {
+            return Some(format!("step {}: the state was refused", self.step));
+        }
+        let again = state::save(&snes);
+        if again != bytes {
+            return Some(format!("step {}: read back, {}", self.step, first_difference(&bytes, &again)));
+        }
+        self.others.push(Other {
+            snes,
+            out: Output::new(picture),
+            from: self.step,
+            until: self.step.saturating_add(lives),
+            frames: 0,
+        });
+        None
+    }
+
+    fn advance(&mut self) -> Option<String> {
+        let input = buttons(self.step);
+        self.a.cycle(&input, &mut self.out);
+        self.step += 1;
+        let mut i = 0;
+        while i < self.others.len() {
+            let b = &mut self.others[i];
+            b.snes.cycle(&input, &mut b.out);
+            if b.out.sample != self.out.sample || b.out.frame != self.out.frame {
+                return Some(format!("step {}: another output than the state from step {}", self.step, b.from));
+            }
+            if b.out.frame {
+                b.frames += 1;
+                if b.out.video.on && b.frames > 1 && b.out.video.pixels != self.out.video.pixels {
+                    return Some(format!("step {}: another picture than the state from step {}", self.step, b.from));
+                }
+            }
+            if self.step >= b.until || b.out.frame {
+                self.compared += 1;
+                let want = state::save(&self.a);
+                let have = state::save(&b.snes);
+                if want != have {
+                    return Some(format!("step {}, from step {}: {}", self.step, b.from, first_difference(&want, &have)));
+                }
+            }
+            if self.step >= b.until {
+                let done = self.others.swap_remove(i);
+                self.spare.push(done.snes);
+            } else {
+                i += 1;
+            }
+        }
+        None
+    }
+}
+
+fn check(image: &[u8], frames: u64, every: u64, lives: u64, long: u64, pal: bool) -> Option<String> {
+    let mut run = Run {
+        a: console(image, pal, false),
+        out: Output::new(true),
+        others: Vec::new(),
+        spare: Vec::new(),
+        step: 0,
+        kinds: [0; 8],
+        compared: 0,
+    };
+    for _ in 0..(lives / every + 2 + 12) {
+        run.spare.push(console(image, pal, true));
+    }
+    let mut victim = console(image, pal, true);
+    let mut random = Random { seed: 1 };
+    let mut damaged = [0u64; 2];
+    let mut saved = 0;
+    let mut longs = 0;
+    let mut done = 0;
+    while done < frames {
+        if run.step % every == 0 {
+            saved += 1;
+            let to_end = saved % long == 1 && longs < 12;
+            if to_end {
+                longs += 1;
+            }
+            if let Some(wrong) = run.fork(if to_end { u64::MAX } else { lives }, to_end) {
+                return Some(wrong);
+            }
+        }
+        if run.step % (every * 16 + 5) == 0 {
+            let good = state::save(&run.a);
+            if let Some(wrong) = damage(&good, &mut random, &mut victim, &mut damaged) {
+                return Some(format!("step {}: {}", run.step, wrong));
+            }
+        }
+        if let Some(wrong) = run.advance() {
+            return Some(wrong);
+        }
+        if run.out.frame {
+            done += 1;
+        }
+    }
+    let k = run.kinds;
+    println!(
+        "{} steps, {} states saved, {} compared, {} to the end; in DMA {}, before HDMA {}, multiplying {}, \
+         dividing {}, reading pads {}, before refresh {}, inside an instruction {}; damaged: {} refused, {} accepted",
+        run.step, k[7], run.compared, longs, k[0], k[1], k[2], k[3], k[4], k[5], k[6], damaged[0], damaged[1]
+    );
+    None
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let mut numbers: Vec<u64> = Vec::new();
+    for i in 2..args.len() {
+        numbers.push(args[i].parse().unwrap_or(0));
+    }
+    if numbers.len() < 4 || numbers[1] == 0 || numbers[3] == 0 {
+        println!("usage: statecheck ROM FRAMES EVERY LIVES LONG [PAL]");
+        return ExitCode::from(2);
+    }
+    let Ok(image) = std::fs::read(&args[1]) else {
+        println!("statecheck: cannot read {}", args[1]);
+        return ExitCode::from(2);
+    };
+    let pal = numbers.len() > 4 && numbers[4] != 0;
+    match check(&image, numbers[0], numbers[1], numbers[2], numbers[3], pal) {
+        None => ExitCode::from(0),
+        Some(wrong) => {
+            println!("DIFFERENT at {}", wrong);
+            ExitCode::from(1)
+        }
+    }
+}

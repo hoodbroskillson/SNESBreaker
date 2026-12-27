@@ -8,7 +8,10 @@
 use crate::Cpu;
 use crate::decode::*;
 
-pub fn bank(bank: u8, addr: u16) -> u32 {
+pub fn bank(bank: u8, addr: u16) -> u32
+    ensures place { result ≡ bit_or (bank * 2 ^ 16) addr }
+    ensures bus { result < 2 ^ 24 }
+{
     ((bank as u32) << 16) | (addr as u32)
 }
 
@@ -17,7 +20,9 @@ fn dl_zero(cpu: &Cpu) -> bool {
 }
 
 /// `index` past the direct page's operand, wrapping in the page where a 6502 would.
-fn direct(cpu: &Cpu, index: u16) -> u32 {
+fn direct(cpu: &Cpu, index: u16) -> u32
+    ensures bus { result < 2 ^ 16 }
+{
     let offset = ((cpu.opr & 0xFF) as u16).wrapping_add(index);
     if cpu.e && dl_zero(cpu) {
         (cpu.d | (offset & 0xFF)) as u32
@@ -27,21 +32,29 @@ fn direct(cpu: &Cpu, index: u16) -> u32 {
 }
 
 /// The same without the page wrap, as in the modes that a 6502 lacks.
-fn direct_new(cpu: &Cpu, index: u16) -> u32 {
+fn direct_new(cpu: &Cpu, index: u16) -> u32
+    ensures bus { result < 2 ^ 16 }
+{
     cpu.d.wrapping_add((cpu.opr & 0xFF) as u16).wrapping_add(index) as u32
 }
 
-fn stack(cpu: &Cpu, index: u16) -> u32 {
+fn stack(cpu: &Cpu, index: u16) -> u32
+    ensures bus { result < 2 ^ 16 }
+{
     cpu.s.wrapping_add((cpu.opr & 0xFF) as u16).wrapping_add(index) as u32
 }
 
-fn data_bank(cpu: &Cpu, base: u32, index: u16) -> u32 {
+fn data_bank(cpu: &Cpu, base: u32, index: u16) -> u32
+    ensures bus { result < 2 ^ 24 }
+{
     bank(cpu.dbr, (base & 0xFFFF) as u16)
         .wrapping_add(index as u32) & 0xFF_FFFF
 }
 
 /// Byte `n` of the pointer that an indirect mode reads.
-pub fn pointer(cpu: &Cpu, n: u16) -> u32 {
+pub fn pointer(cpu: &Cpu, n: u16) -> u32
+    ensures bus { result < 2 ^ 24 }
+{
     match cpu.mode {
         MODE_IZX | MODE_IXW => indexed_pointer(cpu, n),
         MODE_IDL | MODE_ILW | MODE_ILY | MODE_LYW | MODE_PEI => direct_new(cpu, n),
@@ -58,7 +71,9 @@ pub fn pointer(cpu: &Cpu, n: u16) -> u32 {
 /// (d,X): in emulation mode the pointer's second byte wraps in its page even if DL is not zero.
 /// The two sources disagree: gilyon's snes-tests README reports this wrap from tests on consoles,
 /// and SingleStepTests/65816 has none. This follows the console report, so those traces fail.
-fn indexed_pointer(cpu: &Cpu, n: u16) -> u32 {
+fn indexed_pointer(cpu: &Cpu, n: u16) -> u32
+    ensures bus { result < 2 ^ 16 }
+{
     if cpu.e && !dl_zero(cpu) {
         let at = direct_new(cpu, cpu.x) as u16;
         ((at & 0xFF00) | (at.wrapping_add(n) & 0xFF)) as u32
@@ -68,7 +83,9 @@ fn indexed_pointer(cpu: &Cpu, n: u16) -> u32 {
 }
 
 /// Byte `n` (0 or 1) of the operand in memory.
-pub fn operand(cpu: &Cpu, n: u16) -> u32 {
+pub fn operand(cpu: &Cpu, n: u16) -> u32
+    ensures bus { result < 2 ^ 24 }
+{
     match cpu.mode {
         MODE_DP | MODE_DPW | MODE_DPM => direct(cpu, n),
         MODE_DPX | MODE_DXW | MODE_DXM => direct(cpu, cpu.x.wrapping_add(n)),
@@ -88,7 +105,9 @@ pub fn operand(cpu: &Cpu, n: u16) -> u32 {
     }
 }
 
-fn carry(addr: u32, n: u16) -> u32 {
+fn carry(addr: u32, n: u16) -> u32
+    ensures bus { result < 2 ^ 24 }
+{
     addr.wrapping_add(n as u32) & 0xFF_FFFF
 }
 

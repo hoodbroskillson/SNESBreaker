@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use ◌%◌, ◌*◌, ◌^◌
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
 pub mod State
@@ -9,3 +10,11 @@ pub from Rattle.cpu.crate.proofs.State use
     state-load-returns-clause-reads,
     state-save-returns-clause-bytes,
     state-save-returns-clause-reads_back
+
+from Rattle.cpu.crate.needs use address-bank-returns-clause-bus-goal
+from native.Bits use bit_or-lt-two-pow
+
+pub address-bank-returns-clause-bus {𝓁} : address-bank-returns-clause-bus-goal {𝓁}
+address-bank-returns-clause-bus known =
+  bit_or-lt-two-pow 24 ((known.args.bank * 2 ^ 16) % 2 ^ 32) known.args.addr
+    (omega known.ranges) (omega known.ranges)

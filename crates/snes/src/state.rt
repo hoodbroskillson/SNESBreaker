@@ -1,11 +1,27 @@
-//! Savestates of the whole console. ROM and the boot ROM are not in them, being inputs.
+//! Savestates of the whole console, which are also what a search tells states apart by.
+//!
+//! So each field that can matter later has to be here, or two states that behave differently could
+//! be taken for one. `tests/test_state.py` finds fields that are missing here, and
+//! `tools/statecheck` runs a loaded console beside the one it was saved from. Not here, because
+//! they are inputs of the model and stay the same: the ROM, the board and the boot ROM. A state has
+//! to be loaded into a console with the same ones. `pads` is not here either, since every step
+//! begins by setting it.
+//!
+//! The registers come first and the memories last. A register can hold a value that no console
+//! has, but any byte is good in a memory: so when the registers were good and the memories have the
+//! right size, nothing can go wrong any more.
+//!
+//! To add a field: one line in a `save_` function and one in the `load_` function, in the same
+//! order. If it only matters at times, write 0 at others, and say why it does not matter then.
 #![dialect(Rust)]
 
 use crate::Snes;
 use crate::dma::Channel;
-use codec::{Reader, put_bool, put_u8, put_u16, put_u32};
+use crate::clock::apu_share;
+use codec::{Reader, put_bool, put_u16, put_u32, put_u64, put_u8};
 
-const MAGIC: u32 = 0x31424E53;
+/// "SNB2". The last character is the format's version.
+const MAGIC: u32 = 0x32424E53;
 
 fn save_channel(c: &Channel, out: &mut Vec<u8>) {
     put_u8(out, c.control);
@@ -38,14 +54,17 @@ fn load_channel(from: &mut Reader) -> Channel {
 }
 
 fn save_clock(s: &Snes, out: &mut Vec<u8>) {
+    put_bool(out, s.pal);
+    put_u32(out, s.apu_hz);
     put_u32(out, s.wram_at);
     put_u8(out, s.mdr);
     put_u16(out, s.h);
     put_u16(out, s.v);
     put_bool(out, s.field);
-    // Only the place on DMA's grid can matter later.
+    // Only the place on DMA's grid can matter later: `clock` is only added to and looked at in
+    // `& 7`, and adding keeps the low bits right whatever the high ones are.
     put_u8(out, (s.clock & 7) as u8);
-    put_u32(out, (s.apu_due & 0xFFFF_FFFF) as u32);
+    put_u64(out, s.apu_due);
     put_bool(out, s.refresh);
     put_u8(out, s.nmitimen);
     put_u8(out, s.wrio);
@@ -57,13 +76,22 @@ fn save_clock(s: &Snes, out: &mut Vec<u8>) {
 }
 
 fn load_clock(s: &mut Snes, from: &mut Reader) {
-    s.wram_at = from.u32() & 0x1FFFF;
+    s.pal = from.bool();
+    s.ppu.pal = s.pal;
+    s.apu_hz = from.below_u32(1200001);
+    if s.apu_hz < 900000 {
+        from.reject();
+    }
+    s.wram_at = from.below_u32(0x20000);
     s.mdr = from.u8();
-    s.h = from.u16();
-    s.v = from.u16();
+    s.h = from.below_u16(1368);
+    s.v = from.below_u16(313);
     s.field = from.bool();
     s.clock = from.below(8) as u32;
-    s.apu_due = from.u32() as u64;
+    s.apu_due = from.u64();
+    if s.apu_due >= apu_share(s.pal) {
+        from.reject();
+    }
     s.refresh = from.bool();
     s.nmitimen = from.u8();
     s.wrio = from.u8();
@@ -79,7 +107,8 @@ fn save_units(s: &Snes, out: &mut Vec<u8>) {
     put_u16(out, s.dividend);
     put_u16(out, s.quotient);
     put_u16(out, s.product);
-    put_u32(out, s.shift);
+    // The next multiplication or division sets the shifter before it is used.
+    put_u32(out, if s.multiply_left == 0 && s.divide_left == 0 { 0 } else { s.shift });
     put_u8(out, s.multiply_left);
     put_u8(out, s.divide_left);
     put_bool(out, s.strobe);
@@ -95,9 +124,10 @@ fn save_units(s: &Snes, out: &mut Vec<u8>) {
     put_u8(out, s.dma_on);
     put_u8(out, s.hdma_on);
     put_u8(out, s.dma_wait);
+    // DMA sets these as it starts, and HDMA the clocks unless it interrupts a DMA.
     put_bool(out, s.dma_running);
-    put_bool(out, s.dma_begun);
-    put_u8(out, s.dma_index);
+    put_bool(out, s.dma_running && s.dma_begun);
+    put_u8(out, if s.dma_running && s.dma_begun { s.dma_index } else { 0 });
     put_u32(out, if s.dma_running { s.dma_clocks } else { 0 });
     put_bool(out, s.hdma_setup);
     put_bool(out, s.hdma_line);
@@ -134,32 +164,86 @@ fn load_units(s: &mut Snes, from: &mut Reader) {
     s.last_length = from.below(13);
 }
 
+fn save_registers(s: &Snes, out: &mut Vec<u8>) {
+    save_clock(s, out);
+    save_units(s, out);
+    cpu::state::save(&s.cpu, out);
+    apu::state::save(&s.apu, out);
+    ppu::state::save(&s.ppu, out);
+}
+
+fn load_registers(s: &mut Snes, from: &mut Reader) {
+    load_clock(s, from);
+    load_units(s, from);
+    cpu::state::load(&mut s.cpu, from);
+    apu::state::load(&mut s.apu, from);
+    ppu::state::load(&mut s.ppu, from);
+}
+
+fn memories(s: &Snes) -> usize {
+    s.apu.ram.len()
+        .wrapping_add(s.ppu.vram.len())
+        .wrapping_add(s.wram.len())
+        .wrapping_add(s.cart.save_ram.len())
+}
+
+/// Appends the state to `out`.
+pub fn write(s: &Snes, out: &mut Vec<u8>) {
+    put_u32(out, MAGIC);
+    save_registers(s, out);
+    s.apu.ram.save(out);
+    s.ppu.vram.save(out);
+    s.wram.save(out);
+    s.cart.save_ram.save(out);
+}
+
 pub fn save(s: &Snes) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    put_u32(&mut out, MAGIC);
-    save_clock(s, &mut out);
-    save_units(s, &mut out);
-    cpu::state::save(&s.cpu, &mut out);
-    apu::state::save(&s.apu, &mut out);
-    ppu::state::save(&s.ppu, &mut out);
-    s.wram.save(&mut out);
-    s.cart.save_ram.save(&mut out);
+    let mut out: Vec<u8> = Vec::with_capacity(memories(s).wrapping_add(4096));
+    write(s, &mut out);
     out
 }
 
-/// Puts a state into a console that has the same cartridge. False if it was no good, and then the
-/// console is not to be used.
+/// Puts a state into a console that has the same cartridge. If the state is damaged or of another
+/// kind of cartridge this gives false, and the console is as it was.
 pub fn load(s: &mut Snes, data: &[u8]) -> bool {
     let mut from = Reader::new(data);
     if from.u32() != MAGIC {
         return false;
     }
-    load_clock(s, &mut from);
-    load_units(s, &mut from);
-    cpu::state::load(&mut s.cpu, &mut from);
-    apu::state::load(&mut s.apu, &mut from);
-    ppu::state::load(&mut s.ppu, &mut from);
-    s.wram.load(&mut from);
-    s.cart.save_ram.load(&mut from);
-    from.ok()
+    let mut before: Vec<u8> = Vec::with_capacity(4096);
+    save_registers(s, &mut before);
+    load_registers(s, &mut from);
+    if from.good() && from.left() == memories(s) {
+        s.apu.ram.load(&mut from);
+        s.ppu.vram.load(&mut from);
+        s.wram.load(&mut from);
+        s.cart.save_ram.load(&mut from);
+        return true;
+    }
+    load_registers(s, &mut Reader::new(&before));
+    false
+}
+
+/// What a console is in the middle of, for tests of savestates.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Moment {
+    pub dma: bool,
+    pub hdma: bool,
+    pub multiplying: bool,
+    pub dividing: bool,
+    pub reading_pads: bool,
+    pub refresh: bool,
+    pub instruction: bool,
+}
+
+pub fn moment(s: &Snes) -> Moment {
+    Moment {
+        dma: s.dma_running,
+        hdma: s.hdma_line || s.hdma_setup,
+        multiplying: s.multiply_left != 0,
+        dividing: s.divide_left != 0,
+        reading_pads: s.auto_left != 0,
+        refresh: s.refresh,
+        instruction: !s.cpu.sync(),
+    }
 }
