@@ -48,6 +48,18 @@ and must not mind.
 | 3 | 0B AB, EA, 64 10, CB, 80 F8 | PHD; PLB: data bank 0 |
 | 4 | 20 20 CA, 4C 72 80, 80 F8 | JSR $CA20 sets $0100 to 18 and $13C6 to X; JMP $8072, the main loop |
 
+## Bigger programs
+
+    python3 -I tools/smw/ace.py PROGRAM MOVIE [--idle FRAMES]
+
+This makes a movie that puts a file at $7F0000 and jumps there, with the same way in. Three bytes a
+frame are enough to write a small loader to $0B00, a byte in two frames, since LDA #n and STA $0Bxx may
+each run twice. The loader then turns the interrupts off and copies all four words of each frame. The
+picture stands still meanwhile and the music goes on.
+
+A program of 30,602 bytes is loaded 7889 frames after power on, of which 3826 are its own bytes. It was
+compared in work RAM with the file and was the same.
+
 ## What it rests on
 
 - **Two multitaps**, one in each port, with four pads. Their documentation speaks of port 2 only.

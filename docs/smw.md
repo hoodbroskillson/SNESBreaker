@@ -42,7 +42,7 @@ the sound clock (`--power-on-apu-phase 128`) made no difference to how this movi
 ## The credits, early
 
 `tools/smw/credits.sbm` makes the game run code that comes in through the controllers, and reaches the
-staff credits 3927 frames after power on: [ace.md](ace.md).
+staff credits 3927 frames after power on, and `ace.py` makes such a movie for any program: [ace.md](ace.md).
 
 ## Addresses
 
