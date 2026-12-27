@@ -1,10 +1,16 @@
-"""Plays Super Mario World (USA) from power on to the end of Yoshi's Island 2, by search.
+"""Plays a level of Super Mario World (USA) by search: from power on, Yoshi's Island 2.
 
-    python3 -I tools/smw/play.py BINARY ROM MOVIE [--beam N] [--pictures FOLDER]
+    python3 -I tools/smw/play.py BINARY ROM MOVIE [--after MOVIE] [--along MOVIE] [--beam N] [--pictures FOLDER]
+
+With --after it plays that movie, which should end on the map, and goes on with the level at which
+Mario then stands. The game itself walks him there when a level opens the way.
+
+With --along it does not look for the ones furthest to the right but for the ones furthest along the
+way of that movie, one that explore.py found. It has to be a movie that begins as this one does.
 
 It writes a movie of button presses, for `snesbreaker run ROM --movie MOVIE`. The search is a beam
 search: from each state kept, every choice is held for some frames, and of the states that come of
-it the ones furthest to the right and fastest are kept. It is quick, and says nothing about the best time.
+it the ones furthest to the right and fastest are kept, and some that stand safely. It is quick, and says nothing about the best time.
 docs/smw.md has the addresses.
 """
 import argparse
@@ -13,16 +19,17 @@ import queue
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from console import B, RIGHT, Y, Console
+from console import B, LEFT, RIGHT, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
-IN_AIR, POWER, END_TIMER, MAP_STATE, METER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4
+IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
-WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER)
+WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA)
 DYING = 9
 
 LAYERS = 1200
@@ -35,12 +42,17 @@ class Mario:
         self.mode, self.trigger = seen[0][0], seen[1][0]
         self.x_speed = int.from_bytes(seen[2], "little", signed=True)
         self.y_speed = int.from_bytes(seen[3], "little", signed=True)
-        self.x = int.from_bytes(seen[4][:2], "little", signed=True)
+        # Behind a pipe or a door x begins again, so each area counts as further right than the last.
+        self.x = int.from_bytes(seen[4][:2], "little", signed=True) + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
 
     def lost(self):
-        return self.mode != LEVEL or self.trigger == DYING
+        return self.trigger == DYING or self.mode == OVERWORLD
+
+    def between(self):
+        """He went through a pipe or a door, and the next area is being loaded."""
+        return self.mode != LEVEL and not self.lost()
 
     def score(self):
         """How far he is, and a guess at what his speed and a full run meter are worth later."""
@@ -52,18 +64,31 @@ class Mario:
                 self.meter // 32, bool(self.in_air))
 
 
+def tap(console, mode):
+    """Taps B until the game is in this mode."""
+    last = console.frames + 3000
+    seen = Mario(console.step())
+    while seen.mode != mode:
+        if console.frames > last:
+            raise SystemExit("the menus did not lead to the level")
+        seen = Mario(console.step(B if console.frames % 8 < 2 else 0))
+    return console.frames
+
+
+def after(console, path):
+    """Plays a movie, and then enters the level where Mario stands on the map."""
+    for first, second in read(path):
+        console.step(first, 1, second)
+    console.watch(*WATCHED)
+    if Mario(console.watched).mode != OVERWORLD:
+        raise SystemExit("that movie does not end on the map")
+    return {"level": tap(console, LEVEL)}
+
+
 def menus(console):
     """From power on to the first frame of Yoshi's Island 2. The first level is only a message."""
     marks = {}
     console.watch(*WATCHED)
-
-    def tap(mode, name):
-        seen = Mario(console.step())
-        while seen.mode != mode:
-            if console.frames > 6000:
-                raise SystemExit("the menus did not lead to the level")
-            seen = Mario(console.step(B if console.frames % 8 < 2 else 0))
-        marks[name] = console.frames
 
     def until(state, pad):
         while console.peek(MAP_STATE)[0][0] != state:
@@ -71,13 +96,13 @@ def menus(console):
                 raise SystemExit("Mario did not walk on the map")
             console.step(pad)
 
-    tap(LEVEL, "message")
-    tap(OVERWORLD, "overworld")
+    marks["message"] = tap(console, LEVEL)
+    marks["overworld"] = tap(console, OVERWORLD)
     # He stands, walks while right is held, and stands on the next level's place.
     until(STANDING, 0)
     until(WALKING, RIGHT)
     until(STANDING, 0)
-    tap(LEVEL, "level")
+    marks["level"] = tap(console, LEVEL)
     return marks
 
 
@@ -90,31 +115,95 @@ def choices(mario, last, hold):
     first = run if last & B else jump
     late = hold // 2
     return [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
-            [run] * late + [jump] * (hold - late), [0] * hold]
+            [run] * late + [jump] * (hold - late), [0] * hold, [LEFT | Y] * hold]
+
+
+def hold(console, pads):
+    """Plays these pads, and if they lead through a pipe, waits for what is behind it. Returns
+    what is seen then, and all the pads."""
+    mario, pads = Mario(console.play(pads)), list(pads)
+    for _ in range(100):
+        if not mario.between():
+            break
+        mario = Mario(console.play([0] * 6))
+        pads += [0] * 6
+    return mario, pads
 
 
 class Kept:
     """A state in a file, so that any console can go on from it."""
 
-    def __init__(self, path, mario, pads):
-        self.path, self.mario, self.pads = path, mario, pads
+    def __init__(self, path, mario, pads, along=0):
+        self.path, self.mario, self.pads, self.along = path, mario, pads, along
+        self.score = mario.score() if along == 0 else along * 4 + mario.x_speed
 
 
-def expand(free, state, pads, path):
+class Route:
+    """The way through the level that a movie takes."""
+    NEAR = 16
+
+    def __init__(self, places):
+        self.last = {}
+        for i, (x, y) in enumerate(places):
+            self.last[x // self.NEAR, y // self.NEAR] = i + 1
+
+    def along(self, mario, before):
+        """How many frames that movie takes to come as far as this. Away from it, less and less."""
+        x, y = mario.x // self.NEAR, mario.y // self.NEAR
+        return max([before - 20] + [self.last.get((x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
+
+
+def read(path):
+    with open(path) as file:
+        return [[int(word, 16) for word in line.split()] for line in file.read().splitlines()[1:]]
+
+
+def route(console, path):
+    """Follows a movie from the frame at which the console stands to the end of the level."""
+    places = []
+    for first, second in read(path)[console.frames:]:
+        mario = Mario(console.step(first, 1, second))
+        if mario.lost() or mario.ended:
+            break
+        places.append((mario.x, mario.y))
+    return Route(places)
+
+
+def expand(free, state, pads, path, way):
     """One choice from one state. Returns the state it leads to, unless he is lost."""
     console = free.get()
     try:
         console.load_file(state.path)
-        mario = Mario(console.play(pads))
+        mario, pads = hold(console, pads)
         if mario.lost():
             return None
         console.save_file(path)
-        return Kept(path, mario, state.pads + pads)
+        return Kept(path, mario, state.pads + pads, way.along(mario, state.along) if way else 0)
     finally:
         free.put(console)
 
 
-def search(consoles, beam, hold, folder):
+def choose(made, beam):
+    """The best states, no two alike, and not too many in one part of the screen. A third of the places
+    are for states on the ground, at most one for each block: the furthest ones may all be falling into
+    the same pit."""
+    here, cells, parts = [], set(), Counter()
+    for state in sorted(made, key=lambda s: -s.score):
+        part = state.mario.x // 64, state.mario.y // 64
+        if len(here) < beam - beam // 3 and state.mario.cell() not in cells and parts[part] < beam // 5 + 1:
+            cells.add(state.mario.cell())
+            parts[part] += 1
+            here.append(state)
+    blocks = set()
+    for state in sorted(made, key=lambda s: -(s.along or s.mario.x)):
+        block = state.mario.x // 16, state.mario.y // 16
+        if len(here) < beam and not state.mario.in_air and block not in blocks and state not in here:
+            blocks.add(block)
+            here.append(state)
+    return here
+
+
+def search(consoles, beam, hold, folder, way):
     """Returns the pads that end the level, from the first console as it stands."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
@@ -126,7 +215,7 @@ def search(consoles, beam, hold, folder):
         for layer in range(LAYERS):
             jobs = [(state, pads) for state in here
                     for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold)]
-            tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"))
+            tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way)
                      for i, (state, pads) in enumerate(jobs)]
             made = [state for task in tasks if (state := task.result())]
             for state in here:
@@ -137,19 +226,38 @@ def search(consoles, beam, hold, folder):
             if won:
                 # Whichever counts down furthest got there first.
                 return min(won, key=lambda s: s.mario.ended).pads
-            made.sort(key=lambda s: -s.mario.score())
-            here, cells = [], set()
+            here = choose(made, beam)
             for state in made:
-                if len(here) < beam and state.mario.cell() not in cells:
-                    cells.add(state.mario.cell())
-                    here.append(state)
-                else:
+                if state not in here:
                     os.remove(state.path)
             if layer % 20 == 0:
                 best = here[0].mario
                 print(f"{(layer + 1) * hold} frames: x {best.x:#x} y {best.y:#x}, "
-                      f"{len(here)} states", flush=True)
+                      f"{len(here)} states" + (f", {here[0].along} along" if way else ""), flush=True)
     raise SystemExit("the level was not finished")
+
+
+def finish(console, pads, movie, pictures=None):
+    """Plays these pads from the level's start, goes on until the game is back on the map, and writes
+    everything since power on as a movie."""
+    level = console.frames
+    for i, pad in enumerate(pads):
+        if pictures and i % 200 == 0:
+            console.picture(os.path.join(pictures, f"play{level + i}.png"), pad)
+        else:
+            console.step(pad)
+    if pictures:
+        console.picture(os.path.join(pictures, "goal.png"))
+    while Mario(console.step()).mode != OVERWORLD:
+        if console.frames > level + len(pads) + 3000:
+            raise SystemExit("the game did not go back to the map")
+    console.step(0, 240)
+    if pictures:
+        console.picture(os.path.join(pictures, "map.png"))
+    else:
+        console.step()
+    console.movie(movie)
+    print(f"{console.frames} frames in {movie}")
 
 
 def main():
@@ -157,6 +265,8 @@ def main():
     parser.add_argument("binary")
     parser.add_argument("rom")
     parser.add_argument("movie")
+    parser.add_argument("--after", help="a movie to go on from")
+    parser.add_argument("--along", help="a movie whose way through the level to follow")
     parser.add_argument("--beam", type=int, default=10, help="how many states to keep")
     parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -167,32 +277,15 @@ def main():
     for each in consoles:
         each.watch(*WATCHED)
     console = consoles[0]
-    print(menus(console))
+    print(after(console, options.after) if options.after else menus(console), flush=True)
     console.save(1)
-    level = console.frames
-    with tempfile.TemporaryDirectory() as folder:
-        pads = search(consoles, options.beam, options.hold, folder)
-    print(f"the goal is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
-
-    # Play it once more, and go on until the game is back on the map.
+    way = route(console, options.along) if options.along else None
     console.load(1)
-    for i, pad in enumerate(pads):
-        if options.pictures and i % 200 == 0:
-            console.picture(os.path.join(options.pictures, f"play{level + i}.png"), pad)
-        else:
-            console.step(pad)
-    if options.pictures:
-        console.picture(os.path.join(options.pictures, "goal.png"))
-    while Mario(console.step()).mode != OVERWORLD:
-        if console.frames > level + len(pads) + 3000:
-            raise SystemExit("the game did not go back to the map")
-    console.step(0, 240)
-    if options.pictures:
-        console.picture(os.path.join(options.pictures, "map.png"))
-    else:
-        console.step()
-    console.movie(options.movie)
-    print(f"{console.frames} frames in {options.movie}")
+    with tempfile.TemporaryDirectory() as folder:
+        pads = search(consoles, options.beam, options.hold, folder, way)
+    print(f"the goal is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
+    console.load(1)
+    finish(console, pads, options.movie, options.pictures)
     for each in consoles:
         each.close()
 

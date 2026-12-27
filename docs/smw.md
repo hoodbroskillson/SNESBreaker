@@ -2,7 +2,8 @@
 
 The first game to be searched. Bring your own ROM: nothing of the game is in this repository.
 
-    python3 -I tools/smw/play.py BINARY ROM MOVIE       # finds a way through a level, in minutes
+    python3 -I tools/smw/play.py BINARY ROM MOVIE       # plays a level by search, in minutes
+    python3 -I tools/smw/explore.py BINARY ROM MOVIE    # finds a way where running right is not enough
     python3 -I tools/smw/addresses.py BINARY ROM MOVIE  # checks the addresses below
     snesbreaker run ROM --movie MOVIE --frames 4232 --peek 1F2E --peek 1ECC --png map.png
 
@@ -97,3 +98,20 @@ kept, no two of them alike in place and speed. All consoles share the work.
 | 40 | 6 | 1635 | 173 s |
 
 The movie here is the second. The search is not exhaustive and its times bound nothing.
+
+It fails where the way does not lead to the right, as in Yoshi's Island 3: Mario has to climb to the left
+first, or he meets a pit too wide to jump. `explore.py` finds such ways. It keeps one state for each block
+of the level that he has been in, goes back to them again and again, and presses buttons at random. With
+`--along` that movie, `play.py` then keeps the states that have come furthest on the same way.
+
+| Level | How | Goal, frames into the level |
+|---|---|---:|
+| Yoshi's Island 2 | `play.py --beam 40 --hold 6` | 1635 |
+| Yoshi's Island 3 | `explore.py`, two runs of two to three minutes | 3234, 3156 |
+| Yoshi's Island 3 | `play.py --along` the second of these, `--beam 40`, 324 s | 2056 |
+| Yoshi's Island 4 | `explore.py`, about a minute and a half | 2262 |
+
+`tools/smw/yoshis-island-2-to-4.sbm` is all of it in one movie of 10765 frames, from power on to the map,
+where Mario stands before Iggy's Castle, with 7E1F2E (exits found) at 3. Threads share the explorer's
+work, so two runs with one seed differ; the movies do not. In Yoshi's Island 4 `--along` did not work: its
+states gather in the water at x = 600 hex and none gets out.
