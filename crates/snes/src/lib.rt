@@ -97,7 +97,7 @@ pub struct Snes {
     pub mdr: u8,
     /// The CPU has a second bus inside, for its own registers: the last byte it read, from anywhere.
     /// Their open bits show it. https://snes.nesdev.org/wiki/Open_bus
-    inner: u8,
+    pub inner: u8,
 
     pub pal: bool,
     /// Master clocks into the line, and the line.

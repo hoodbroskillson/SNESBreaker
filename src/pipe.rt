@@ -113,6 +113,44 @@ impl Session {
         self.stepped()
     }
 
+    /// trace PAD1 PAD2 PATH: one frame, with a line in the file for each instruction that began.
+    fn trace(&mut self, rest: &str) -> String {
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        if words.len() < 3 {
+            return error("wrong number of words");
+        }
+        let (Some(first), Some(second)) = (pad(words[0]), pad(words[1])) else {
+            return error("a pad is four hexadecimal digits");
+        };
+        // The path is what follows the two pads, so it may have spaces in it.
+        let path = rest.trim_start()[4..].trim_start()[4..].trim();
+        let input = Input { pads: [first, second], reset: false };
+        let mut text = String::new();
+        loop {
+            let begins = self.snes.cpu.sync();
+            let before = self.snes.cpu;
+            let (v, h) = (self.snes.v, self.snes.h);
+            self.snes.cycle(&input, &mut self.out);
+            // DMA and the like leave the CPU where it was.
+            if begins && !self.snes.cpu.sync() {
+                text.push_str(&format!(
+                    "{:02X}{:04X} {:02X} A={:04X} X={:04X} Y={:04X} S={:04X} D={:04X} B={:02X} P={:02X} E={} V={} H={}\n",
+                    before.pbr, before.pc, self.snes.inner, before.a, before.x, before.y, before.s,
+                    before.d, before.dbr, before.p, before.e as u8, v, h
+                ));
+            }
+            if self.out.frame {
+                break;
+            }
+        }
+        self.line.push(input);
+        self.drawn = self.out.video.on;
+        if std::fs::write(path, text.as_bytes()).is_err() {
+            return error("cannot write there");
+        }
+        self.stepped()
+    }
+
     /// play PAD1..: one frame for each word, with nothing on the second controller.
     fn play(&mut self, words: &[&str]) -> String {
         let mut pads: Vec<u16> = Vec::new();
@@ -235,6 +273,7 @@ impl Session {
             "step" => self.step(rest, false),
             "reset" => self.step(rest, true),
             "play" => self.play(rest),
+            "trace" => self.trace(line.trim_start()[5..].trim_start()),
             "peek" | "watch" => self.look(words[0], rest),
             "save" | "load" | "drop" => self.slots(words[0], rest),
             // A path is the rest of the line, so it may have spaces in it.
