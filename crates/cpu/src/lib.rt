@@ -106,6 +106,9 @@ pub struct Cpu {
     /// An interrupt was due before the cycle now running. Instructions look at this in their last
     /// cycle, so what the last cycle itself changes, such as CLI's I flag, comes too late.
     due: bool,
+
+    /// Holds of every state that this crate can make, so a savestate can refuse all others.
+    ghost fits: { (mode < 64) × (step < 16) },
 }
 
 impl Cpu {

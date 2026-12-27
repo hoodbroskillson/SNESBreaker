@@ -61,6 +61,9 @@ pub struct Spc {
     src: u8,
     dat: u8,
     high: u8,
+
+    /// Holds of every state that this crate can make, so a savestate can refuse all others.
+    ghost fits: { (mode < 64) × (step < 16) },
 }
 
 impl Spc {

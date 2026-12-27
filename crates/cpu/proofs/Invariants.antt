@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌<◌
+from Rattle.cpu.crate.given use sequence-advance-given
+
+-- Skipping steps never leaves the row of the bus program.
+abbrev pub sequence-advance {𝓁} : sequence-advance-given {𝓁, _}
+sequence-advance = record { loop-cpu = λ now. now.cpu.old.step < 16; }

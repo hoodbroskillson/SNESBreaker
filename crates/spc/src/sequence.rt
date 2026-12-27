@@ -131,7 +131,8 @@ fn move_stack(spc: &mut Spc, micro: u8) {
 }
 
 fn advance(spc: &mut Spc) {
-    spc.step = (spc.step & 0x0F) + 1;
+    // No program is as long as its row, so this never wraps.
+    spc.step = spc.step.wrapping_add(1) & 0x0F;
     if spc.micro() == U_BT && !execute::branch_taken(spc) {
         // The two cycles of a taken branch are the last two of every program that has them.
         spc.step = 15;

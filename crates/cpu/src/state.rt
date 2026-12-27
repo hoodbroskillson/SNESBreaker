@@ -47,9 +47,14 @@ fn hardware_of(tag: u8) -> Hardware
     }
 }
 
-/// Appends the state's bytes. Reading them gives back the same state, whatever follows them.
+/// Appends the state's bytes. Reading them gives back the same state, whatever follows them, and
+/// no other state has the same bytes: both hold of every state, with no condition.
 pub fn save(cpu: &Cpu, out: &mut Vec<u8>)
     ensures bytes { out.new ≡ out.old ++ specs.encode_cpu cpu.now }
+    ensures reads_back {
+        (rest : List ℕ) →
+        specs.decode_cpu (good (specs.encode_cpu cpu.now ++ rest)) ≡ (cpu.now, good rest)
+    }
 {
     put_u16(out, cpu.a);
     put_u16(out, cpu.x);

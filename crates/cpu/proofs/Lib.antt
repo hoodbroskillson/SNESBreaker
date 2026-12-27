@@ -7,4 +7,5 @@ pub mod State
 
 pub from Rattle.cpu.crate.proofs.State use
     state-load-returns-clause-reads,
-    state-save-returns-clause-bytes
+    state-save-returns-clause-bytes,
+    state-save-returns-clause-reads_back

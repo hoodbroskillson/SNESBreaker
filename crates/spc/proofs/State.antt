@@ -5,9 +5,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod State ⦃this_target : ThisTarget⦄ where
 
 from Rattle.codec.specs.Lemmas.RoundTrip use and_then-pair
+from Rattle.spc.specs.Lemmas.State use again
 from Rattle.spc.crate.needs use
     state-save-returns-clause-bytes-goal,
-    state-load-returns-clause-reads-goal
+    state-load-returns-clause-reads-goal,
+    state-save-returns-clause-reads_back-goal
 from std.List use append_assoc
 from std.Path use refl, sym
 
@@ -55,3 +57,11 @@ state-load-returns-clause-reads known =
         sym known.u8-high.ensures.reads,
         and_then-pair)
     refl
+
+pub state-save-returns-clause-reads_back {𝓁} : state-save-returns-clause-reads_back-goal {𝓁}
+state-save-returns-clause-reads_back known rest =
+  again known.args.spc.now rest
+    (known.ranges.spc-pc,
+     known.ranges.spc-invariant.fits.0,
+     known.ranges.spc-invariant.fits.1,
+     known.ranges.spc-ptr)
