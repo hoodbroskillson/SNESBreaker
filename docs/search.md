@@ -104,6 +104,19 @@ Super Mario World (USA), Mario standing in Yoshi's house, 1760 frames from power
 Six frames: `right,right,right,-,right,-`. All 3,906 inputs of five frames or fewer, each played on its
 own from the start, fail as well, and give the same numbers of new states at depths 1 to 5.
 
+In a level, from its first frame (frame 1656 of `tools/smw/yoshis-island-2.sbm`, Mario at x = 10 hex):
+
+| Goal | Button sets | Fewest frames | Frames played | Time, four cores |
+|---|---|---:|---:|---:|
+| x >= 12 hex | `-`, `right`, `right+y`, `right+y+b` | 8 | 39,973 | 57 s |
+| x >= 14 hex | `-`, `right`, `right+y` | 10 | 34,216 | 50 s |
+
+- **What keeps states apart.** At first nearly every input makes a state of its own; at depth 10 of the
+  second search a fifth of the frames led to a known one. Three things multiply: where Mario is and how
+  fast, which depends on the order of the buttons; the last buttons, which the game remembers for a frame;
+  and where in its waiting loop the CPU stood when the picture ended. To take states as one that differ
+  only in WRAM that is always written before it is read (rubbish under the stack, work space) was tried. It
+  is sound, but saved only a fifth of the states at depth 9 and none at depth 10, and cost more than it saved.
 - **Memory.** A savestate has 266 KB, but states are alike: each different page of 128 bytes is kept once,
   and so is each list of pages. In the search above that comes to about 0.6 KB a state.
 - **Speed.** On four shared cores the search plays about 780 frames a second (1284 frames in 1.65 s),
