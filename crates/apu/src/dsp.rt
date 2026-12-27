@@ -162,7 +162,7 @@ impl Dsp {
     /// The echo: a FIR filter over what the buffer held, mixed out and fed back.
     fn echo(&mut self, ram: &mut Bytes, dry: [i32; 2], wet: [i32; 2]) -> Sample {
         let base = ((self.registers[0x6D] as u16) << 8).wrapping_add(self.echo_at);
-        self.taken = (self.taken + 1) & 7;
+        self.taken = self.taken.wrapping_add(1) & 7;
         let mut out = [0i16; 2];
         for side in 0..2 {
             let at = base.wrapping_add((side as u16) * 2);

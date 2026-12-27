@@ -86,7 +86,7 @@ impl Apu {
             self.read(pins.addr)
         };
         self.spc.clock(data);
-        self.phase = (self.phase + 1) & 0x7F;
+        self.phase = self.phase.wrapping_add(1) & 0x7F;
         self.run_timers();
         if (self.phase & 31) == 0 { Some(self.dsp.sample(&mut self.ram)) } else { None }
     }

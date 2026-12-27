@@ -47,7 +47,7 @@ pub struct Front {
 
 /// Whether `x` is inside a layer's window. `select` holds two bits for each of two windows.
 fn inside(ppu: &Ppu, x: u16, select: u8, logic: u8) -> bool {
-    let within = |low: usize| -> bool { x >= ppu.regs[low] as u16 && x <= ppu.regs[low + 1] as u16 };
+    let within = |low: usize| -> bool { x >= ppu.regs[low & 63] as u16 && x <= ppu.regs[(low & 62) | 1] as u16 };
     let one = within(0x26) != ((select & 1) != 0);
     let two = within(0x28) != ((select & 4) != 0);
     let both = (select & 2) != 0 && (select & 8) != 0;
@@ -104,7 +104,7 @@ fn colour(ppu: &Ppu, layer: usize, dot: &Dot) -> u16 {
 fn front(ppu: &Ppu, sprites: u16, x: u16, screen: usize, right: bool) -> Front {
     let shown = ppu.regs[0x2C + (screen & 1)];
     let masked = ppu.regs[0x2E + (screen & 1)];
-    let row = rank_row(ppu) * 16;
+    let row = (rank_row(ppu) & 15) * 16;
     let mode = ppu.regs[5] & 7;
     let mut best = backdrop(ppu);
     let mut best_rank = 0;
@@ -141,8 +141,8 @@ fn region(ppu: &Ppu, choice: u8, x: u16) -> bool {
 }
 
 fn channel(one: u16, two: u16, shift: u32, subtract: bool, half: bool) -> u16 {
-    let left = ((one >> shift) & 31) as i32;
-    let right = ((two >> shift) & 31) as i32;
+    let left = ((one >> (shift & 15)) & 31) as i32;
+    let right = ((two >> (shift & 15)) & 31) as i32;
     let mut sum = if subtract { left - right } else { left + right };
     if sum < 0 {
         sum = 0;
@@ -151,7 +151,7 @@ fn channel(one: u16, two: u16, shift: u32, subtract: bool, half: bool) -> u16 {
         sum = sum >> 1;
     }
     let level: u16 = if sum > 31 { 31 } else { sum as u16 };
-    level << shift
+    level << (shift & 15)
 }
 
 /// Colour math: `shown` with `other`, by the rules for a pixel whose main screen's front is `main`.

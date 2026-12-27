@@ -151,7 +151,7 @@ impl Snes {
         let c = self.channels[i];
         self.advance(8, out);
         self.transfer(long(c.bank, c.a), c.target(self.dma_index), c.to_a(), out);
-        self.dma_index = (self.dma_index + 1) & 3;
+        self.dma_index = self.dma_index.wrapping_add(1) & 3;
         let step = match (c.control >> 3) & 3 {
             0 => 1,
             2 => 0xFFFF,

@@ -48,7 +48,7 @@ fn row(ppu: &Ppu, sprite: &Sprite, line: u16) -> Option<u16> {
     let (width, height) = size(ppu, sprite.large);
     let row = line.wrapping_sub(1).wrapping_sub(sprite.y as u16) & 0xFF;
     // Sprites wholly off the left edge do not count, but one at exactly -256 does.
-    let seen = sprite.x <= 256 || sprite.x + width > 512;
+    let seen = sprite.x <= 256 || sprite.x.wrapping_add(width) > 512;
     if row < height && seen { Some(row) } else { None }
 }
 
@@ -59,11 +59,11 @@ fn first(ppu: &Ppu) -> u8 {
 
 /// How many of the sprite's tiles are on the screen, of `width` pixels from `x`.
 fn tiles_seen(x: u16, width: u16) -> u16 {
-    let mut seen = 0;
+    let mut seen: u16 = 0;
     for i in 0..8u16 {
-        let left = (x + i * 8) & 511;
+        let left = x.wrapping_add(i * 8) & 511;
         if i * 8 < width && (left < 256 || left > 504 || x == 256) {
-            seen += 1;
+            seen = seen.wrapping_add(1);
         }
     }
     seen
@@ -129,7 +129,7 @@ fn draw(ppu: &Ppu, it: &Sprite, row: u16, budget: u16, out: &mut [u16; 256]) -> 
     }
     let mut left = budget;
     for i in 0..8u16 {
-        let x = (it.x + i * 8) & 511;
+        let x = it.x.wrapping_add(i * 8) & 511;
         if i * 8 < width && left > 0 && (x < 256 || x > 504) {
             left -= 1;
             let column = if it.flip_x { (width >> 3).wrapping_sub(1).wrapping_sub(i) } else { i };
@@ -159,9 +159,9 @@ fn tile(ppu: &Ppu, it: &Sprite, x: u16, column: u16, y: u16, out: &mut [u16; 256
         let bit = (if it.flip_x { i } else { 7 - i }) as u32;
         let colour = ((low >> bit) & 1) | (((low >> (bit + 8)) & 1) << 1)
             | (((high >> bit) & 1) << 2) | (((high >> (bit + 8)) & 1) << 3);
-        let to = (x + i) & 511;
+        let to = x.wrapping_add(i) & 511;
         if colour != 0 && to < 256 {
-            out[to as usize] = 128 + it.palette * 16 + colour + (it.priority << 8);
+            out[to as usize] = 128 | ((it.palette & 7) << 4) | (colour & 15) | ((it.priority & 3) << 8);
         }
     }
 }
