@@ -118,12 +118,19 @@ revision 2 in $4210.
 |---|---|---|
 | The automatic reading begins between dots 32.5 and 95.5 of the first line of blank, at dot 74.5 in the first frame, and then at multiples of 256 clocks later | T, https://tasvideos.org/Forum/Posts/347136 | measured over six frames |
 | It takes 4224 clocks, while $4212 bit 0 is 1 | T | measured |
-| Inside: the results are cleared and the strobe is up for 128 clocks; then every 256 clocks a bit is taken, and shifted into $4218-$421B 128 clocks later | described in https://github.com/rmstdope/neser/pull/3231 after another emulator; it adds up to 4224 | UNPINNED |
+| Inside: the results are cleared and the strobe is up for 128 clocks; then every 256 clocks a bit is taken, and shifted into $4218-$421F 128 clocks later | described in https://github.com/rmstdope/neser/pull/3231 after another emulator; it adds up to 4224 | UNPINNED |
 | So $4218 shows half-shifted words while busy. T only calls them unreliable | | UNPINNED |
 | Reading $4016 in that time takes bits away from it | S says it clocks the pads | documented |
 | Turning it on late, or off while it runs: on is looked at only as it begins | | UNPINNED |
 | $4016 bits 7-2 and $4017 bits 7-5 are open, $4017 bits 4-2 are 1 | S | measured |
 | After sixteen bits a pad sends ones; an empty port sends 0 | S for the empty port | the first is measured, the second documented |
+| Each port has a second data line, bit 1 of $4016 and $4017, which $421C-$421F show. A multitap puts a second pad there | the same page as below | documented |
+| A multitap's second line is 1 while the strobe is up, and its pads send a one as their seventeenth bit | https://snes.nesdev.org/wiki/Multitap , for port 2 | as said there |
+| It sends ones after the seventeenth, and does the same in port 1 | | UNPINNED |
+
+The pads that a real one shows when $4201 selects its other two are
+**not** modelled: the first two are always there. An `Input` says which ports have a multitap, and in a
+movie `----` in place of the third or fourth pad says that a port has none.
 
 ## Multiplication and division
 

@@ -22,8 +22,8 @@ fn with_high(value: u16, data: u8) -> u16 {
 impl Snes {
     pub fn read_register(&mut self, at: u16) -> u8 {
         match at {
-            0x4016 => (self.inner & 0xFC) | self.pull(0),
-            0x4017 => (self.inner & 0xE0) | 0x1C | self.pull(1),
+            0x4016 => (self.inner & 0xFC) | self.pull(0) | (self.pull(2) << 1),
+            0x4017 => (self.inner & 0xE0) | 0x1C | self.pull(1) | (self.pull(3) << 1),
             0x4210 => {
                 let flag = if self.nmi_flag { 0x80 } else { 0 };
                 self.nmi_flag = false;
@@ -52,7 +52,10 @@ impl Snes {
             0x4219 => high(self.joy[0]),
             0x421A => low(self.joy[1]),
             0x421B => high(self.joy[1]),
-            0x421C | 0x421D | 0x421E | 0x421F => 0,
+            0x421C => low(self.joy[2]),
+            0x421D => high(self.joy[2]),
+            0x421E => low(self.joy[3]),
+            0x421F => high(self.joy[3]),
             _ => {
                 if at >= 0x4300 && at < 0x4380 {
                     self.read_channel(at)
@@ -110,10 +113,21 @@ impl Snes {
         }
     }
 
-    /// The next bit from a controller. After sixteen it sends ones.
-    pub fn pull(&mut self, port: usize) -> u8 {
-        let i = port & 1;
+    /// The next bit from a data line. After sixteen a controller sends ones.
+    pub fn pull(&mut self, line: usize) -> u8 {
+        let i = line & 3;
         let strobe = self.strobed();
+        if i >= 2 {
+            if !self.taps[i & 1] {
+                return 0;
+            }
+            // While the strobe is up a multitap holds the second line at 1, by which programs know it.
+            // https://problemkaputt.de/fullsnes.htm (Controllers - Multiplayer adaptors)
+            if strobe {
+                self.serial[i] = self.pads[i];
+                return 1;
+            }
+        }
         if strobe {
             self.serial[i] = self.pads[i];
         }

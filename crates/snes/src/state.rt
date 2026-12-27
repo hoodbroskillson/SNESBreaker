@@ -4,8 +4,8 @@
 //! be taken for one. `tests/test_state.py` finds fields that are missing here, and
 //! `tools/statecheck` runs a loaded console beside the one it was saved from. Not here, because
 //! they are inputs of the model and stay the same: the ROM, the board and the boot ROM. A state has
-//! to be loaded into a console with the same ones. `pads` is not here either, since every step
-//! begins by setting it.
+//! to be loaded into a console with the same ones. `pads` and `taps` are not here either, since every
+//! step begins by setting them.
 //!
 //! The registers come first and the memories last. A register can hold a value that no console
 //! has, but any byte is good in a memory: so when the registers were good and the memories have the
@@ -20,8 +20,8 @@ use crate::dma::Channel;
 use crate::clock::apu_share;
 use codec::{Reader, put_bool, put_u16, put_u32, put_u64, put_u8};
 
-/// "SNB2". The last character is the format's version.
-const MAGIC: u32 = 0x32424E53;
+/// "SNB3". The last character is the format's version.
+const MAGIC: u32 = 0x33424E53;
 
 fn save_channel(c: &Channel, out: &mut Vec<u8>) {
     put_u8(out, c.control);
@@ -125,14 +125,15 @@ fn save_units(s: &Snes, out: &mut Vec<u8>) {
     put_u8(out, s.multiply_left);
     put_u8(out, s.divide_left);
     put_bool(out, s.strobe);
-    for i in 0..2 {
+    for i in 0..4 {
         put_u16(out, s.serial[i]);
         put_u16(out, s.joy[i]);
     }
     put_u8(out, s.auto_left);
     put_u8(out, s.auto_wait);
-    put_u8(out, s.auto_bits[0]);
-    put_u8(out, s.auto_bits[1]);
+    for i in 0..4 {
+        put_u8(out, s.auto_bits[i]);
+    }
     for i in 0..8 {
         save_channel(&s.channels[i], out);
     }
@@ -157,13 +158,15 @@ fn load_units(s: &mut Snes, from: &mut Reader) {
     s.multiply_left = from.below(9);
     s.divide_left = from.below(17);
     s.strobe = from.bool();
-    for i in 0..2 {
+    for i in 0..4 {
         s.serial[i] = from.u16();
         s.joy[i] = from.u16();
     }
     s.auto_left = from.below(34);
     s.auto_wait = from.u8();
-    s.auto_bits = [from.below(2), from.below(2)];
+    for i in 0..4 {
+        s.auto_bits[i] = from.below(2);
+    }
     for i in 0..8 {
         s.channels[i] = load_channel(from);
     }

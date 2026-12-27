@@ -216,7 +216,7 @@ pub fn run(options: &Options) -> bool {
     let mut out = Output::new(!options.png.is_empty() || options.hash);
     let mut sound: Vec<u8> = Vec::new();
     let mut traced = 0;
-    let idle = Input { pads: [0; 2], reset: false };
+    let idle = Input { pads: [0; 4], taps: [false; 2], reset: false };
     let mut frame: u64 = 0;
     while frame < options.frames {
         let mut input = if (frame as usize) < pads.len() { pads[frame as usize] } else { idle };

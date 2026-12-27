@@ -1,6 +1,8 @@
 //! Movies: a text file with one line a frame. Its first line is `snesbreaker movie 1`; then each
 //! line has the two controllers' buttons as four hexadecimal digits each, as $4218 shows them, and
-//! may end in `reset`, for the RESET button at the frame's start.
+//! may end in `reset`, for the RESET button at the frame's start. A line with four is for a console
+//! with a multitap: the four are in the order of $4218, $421A, $421C and $421E, and `----` as the
+//! third or fourth says that port 1 or port 2 has no multitap.
 #![dialect(Rust)]
 
 use crate::number;
@@ -24,11 +26,23 @@ pub fn parse(data: &[u8]) -> Option<Vec<Input>> {
     let mut inputs: Vec<Input> = Vec::new();
     for line in lines {
         let words: Vec<&str> = line.split_whitespace().collect();
-        if words.len() < 2 || words.len() > 3 || (words.len() == 3 && words[2] != "reset") {
+        let reset = !words.is_empty() && words[words.len() - 1] == "reset";
+        let count = if reset { words.len() - 1 } else { words.len() };
+        if count != 2 && count != 4 {
             return None;
         }
-        let pads = [buttons(words[0])?, buttons(words[1])?];
-        inputs.push(Input { pads, reset: words.len() == 3 });
+        let mut pads = [0u16; 4];
+        let mut taps = [false; 2];
+        for i in 0..count {
+            if i >= 2 && words[i] == "----" {
+                continue;
+            }
+            pads[i] = buttons(words[i])?;
+            if i >= 2 {
+                taps[i & 1] = true;
+            }
+        }
+        inputs.push(Input { pads, taps, reset });
     }
     Some(inputs)
 }
@@ -38,7 +52,20 @@ pub fn write(inputs: &[Input]) -> String {
     text.push_str("\n");
     for i in 0..inputs.len() {
         let end = if inputs[i].reset { " reset" } else { "" };
-        text.push_str(&format!("{:04X} {:04X}{}\n", inputs[i].pads[0], inputs[i].pads[1], end));
+        let pads = inputs[i].pads;
+        text.push_str(&format!("{:04X} {:04X}", pads[0], pads[1]));
+        let taps = inputs[i].taps;
+        if taps[0] || taps[1] {
+            for port in 0..2 {
+                if taps[port] {
+                    text.push_str(&format!(" {:04X}", pads[port + 2]));
+                } else {
+                    text.push_str(" ----");
+                }
+            }
+        }
+        text.push_str(end);
+        text.push_str("\n");
     }
     text
 }

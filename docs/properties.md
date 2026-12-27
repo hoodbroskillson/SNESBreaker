@@ -70,7 +70,7 @@ All five are saved. The first four cannot make a search wrong, only slower, sinc
 ## Argued only
 
 - **The console's own part of the state** (`crates/snes/src/state.rt`: clock, DMA, multiplier, pads, interrupts). The trial says that it cannot crash. That it reads back the same, and that equal bytes mean equal states, has no theorem.
-- **What the console's state leaves out or cuts down.** Of `clock` only the low eight bits are saved, since nothing looks at more. `shift`, `dma_begun`, `dma_index` and `dma_clocks` are saved as 0 while nothing can read them before they are set again. `pads` is set as each step begins. The reasons are in the comments there.
+- **What the console's state leaves out or cuts down.** Of `clock` only the low eight bits are saved, since nothing looks at more. `shift`, `dma_begun`, `dma_index` and `dma_clocks` are saved as 0 while nothing can read them before they are set again. `pads` and `taps` are set as each step begins. The reasons are in the comments there.
 - **The inputs**: ROM, board and boot ROM are not in the state. Loading a state of another cartridge is refused only if the sizes of the memories differ. To tell cartridges apart is up to the caller.
 - **A state changed on purpose** can hold values within the ranges that no real run reaches. It loads and cannot crash, but it is not a state of the machine.
 
