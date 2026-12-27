@@ -22,24 +22,26 @@ fn with_high(value: u16, data: u8) -> u16 {
 impl Snes {
     pub fn read_register(&mut self, at: u16) -> u8 {
         match at {
-            0x4016 => (self.mdr & 0xFC) | self.pull(0),
-            0x4017 => (self.mdr & 0xE0) | 0x1C | self.pull(1),
+            0x4016 => (self.inner & 0xFC) | self.pull(0),
+            0x4017 => (self.inner & 0xE0) | 0x1C | self.pull(1),
             0x4210 => {
                 let flag = if self.nmi_flag { 0x80 } else { 0 };
                 self.nmi_flag = false;
                 // The low bits are the CPU's version.
-                flag | (self.mdr & 0x70) | 2
+                flag | (self.inner & 0x70) | 2
             }
             0x4211 => {
                 let flag = if self.irq_flag { 0x80 } else { 0 };
-                self.irq_flag = false;
-                flag | (self.mdr & 0x7F)
+                if self.irq_hold == 0 {
+                    self.irq_flag = false;
+                }
+                flag | (self.inner & 0x7F)
             }
             0x4212 => {
                 let blank = if self.in_vblank() { 0x80 } else { 0 };
                 let side = if self.in_hblank() { 0x40 } else { 0 };
                 let busy = if self.auto_left != 0 { 1 } else { 0 };
-                blank | side | (self.mdr & 0x3E) | busy
+                blank | side | (self.inner & 0x3E) | busy
             }
             0x4213 => self.wrio,
             0x4214 => low(self.quotient),
@@ -52,7 +54,13 @@ impl Snes {
             0x421B => high(self.joy[1]),
             0x421C | 0x421D | 0x421E | 0x421F => 0,
             _ => {
-                if at >= 0x4300 && at < 0x4380 { self.read_channel(at) } else { self.mdr }
+                if at >= 0x4300 && at < 0x4380 {
+                    self.read_channel(at)
+                } else if at < 0x4016 {
+                    self.mdr
+                } else {
+                    self.inner
+                }
             }
         }
     }
@@ -103,13 +111,14 @@ impl Snes {
     }
 
     /// The next bit from a controller. After sixteen it sends ones.
-    fn pull(&mut self, port: usize) -> u8 {
+    pub fn pull(&mut self, port: usize) -> u8 {
         let i = port & 1;
-        if self.strobe {
+        let strobe = self.strobed();
+        if strobe {
             self.serial[i] = self.pads[i];
         }
         let bit = (self.serial[i] >> 15) as u8;
-        if !self.strobe {
+        if !strobe {
             self.serial[i] = (self.serial[i] << 1) | 1;
         }
         bit

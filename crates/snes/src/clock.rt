@@ -5,17 +5,25 @@
 
 use crate::{Output, Snes};
 
-/// Where in a line things happen.
-/// https://snes.nesdev.org/wiki/Timing ; the exact clocks are UNPINNED until test programs that
-/// measure them run here.
+/// Where in a line things happen: https://snes.nesdev.org/wiki/Timing and, for most of the numbers,
+/// https://wiki.superfamicom.org/timing (anomie's measurements). docs/timing.md lists every fact.
 const NMI_AT: u16 = 2;
+/// The sources say "about" dot 6 and dot 278 for HDMA. It is seen to start once the CPU's cycle has
+/// ended, so the request is a little earlier: UNPINNED, by some 8 clocks.
 const HDMA_SETUP_AT: u16 = 20;
 const FIRST_DOT: u16 = 88;
-const PADS_AT: u16 = 130;
-const REFRESH_AT: u16 = 538;
+/// The automatic pad reading begins between dots 32.5 and 95.5.
+const PADS_FROM: u16 = 130;
+const PADS_TO: u16 = 382;
 const BLANK_AT: u16 = 1096;
 const HDMA_AT: u16 = 1104;
 const DRAWN_AT: u16 = 1112;
+/// For this long after the timer's flag is set, reading it does not clear it: 4 to 8 clocks says
+/// https://problemkaputt.de/fullsnes.htm (4211h). It says no such thing of vertical blank's flag:
+/// whether that one is held too is UNPINNED, and here it is not.
+const FLAG_HOLD: u8 = 4;
+/// The steps of 128 clocks in an automatic pad reading: 4224 clocks in all.
+const PAD_STEPS: u8 = 33;
 
 /// The sound unit gets `hz` parts of these for each master clock: the master clock's frequency,
 /// 945/44 MHz or 21,281,370 Hz, times 44 where that makes it whole.
@@ -42,10 +50,11 @@ impl Snes {
     }
 
     /// The dot, as the PPU counts: dots 323 and 327 are six clocks long on most lines.
+    /// https://wiki.superfamicom.org/timing ; SNESdev has four dots of five clocks instead.
     pub fn dot(&self) -> u16 {
-        if self.line_length() == 1360 || self.h < 1292 {
+        if self.line_length() == 1360 || self.h < 1294 {
             self.h >> 2
-        } else if self.h < 1310 {
+        } else if self.h < 1312 {
             self.h.wrapping_sub(2) >> 2
         } else {
             self.h.wrapping_sub(4) >> 2
@@ -65,7 +74,6 @@ impl Snes {
         for _ in 0..(clocks >> 1) {
             self.tick(out);
         }
-        self.clock = self.clock.wrapping_add(clocks as u32);
         self.dma_clocks = self.dma_clocks.wrapping_add(clocks as u32);
         let share = apu_share(self.pal);
         let per_clock = (self.apu_hz as u64).wrapping_mul(if self.pal { 1 } else { 44 });
@@ -84,12 +92,18 @@ impl Snes {
     /// Two master clocks.
     fn tick(&mut self, out: &mut Output) {
         self.h = self.h.wrapping_add(2);
-        if self.h >= self.line_length() {
+        self.clock = self.clock.wrapping_add(2);
+        let length = self.line_length();
+        if self.h >= length {
             self.h = 0;
+            self.line_before = self.v;
+            self.length_before = length;
             self.next_line(out);
         }
+        self.irq_hold = self.irq_hold.saturating_sub(2);
         if (self.nmitimen & 0x30) != 0 && self.timer_hits() {
             self.irq_flag = true;
+            self.irq_hold = FLAG_HOLD;
         }
         if self.auto_left != 0 {
             self.step_pads();
@@ -98,8 +112,9 @@ impl Snes {
             NMI_AT => {
                 if self.v == self.ppu.blank_line() {
                     self.nmi_flag = true;
-                } else if self.v == 0 {
-                    self.nmi_flag = false;
+                    // The CPU notes the edge, even if the line is high again when it next looks,
+                    // as after a long DMA. https://wiki.superfamicom.org/timing
+                    self.nmi_seen = (self.nmitimen & 0x80) != 0;
                 }
             }
             HDMA_SETUP_AT => {
@@ -107,12 +122,23 @@ impl Snes {
                     self.hdma_setup = true;
                 }
             }
-            PADS_AT => {
-                if self.v == self.ppu.blank_line() && (self.nmitimen & 1) != 0 {
+            // Every 256 clocks there is one chance to begin, counted since reset. The first frame's
+            // is at dot 74.5.
+            PADS_FROM..=PADS_TO => {
+                if (self.clock & 0xFF) == 0xFE
+                    && self.v == self.ppu.blank_line()
+                    && (self.nmitimen & 1) != 0
+                {
                     self.start_pads();
                 }
             }
-            REFRESH_AT => self.refresh = true,
+            // WRAM is refreshed at 538 in the first line, and then at the multiple of 8 clocks
+            // later that is nearest to 536: so at 534 and 538 in turn.
+            532..=539 => {
+                if (self.clock & 7) == 2 {
+                    self.refresh = true;
+                }
+            }
             HDMA_AT => {
                 if self.v < self.ppu.blank_line() {
                     self.hdma_line = true;
@@ -128,24 +154,38 @@ impl Snes {
         if self.v >= self.lines() {
             self.v = 0;
             self.field = !self.field;
+            self.nmi_flag = false;
+            self.shown = false;
         }
         self.ppu.begin_line(self.v, self.field);
         self.ppu.begin_drawing(&mut out.video);
-        if self.v == self.ppu.blank_line() {
+        // Not only on that very line: a program may move it while the beam passes.
+        if !self.shown && self.in_vblank() {
+            self.shown = true;
             out.frame = true;
         }
     }
 
-    /// H/V timer. The horizontal one hits 3.5 dots after HTIME, the vertical one alone 2.5 dots
-    /// into the line. https://problemkaputt.de/fullsnes.htm#snespputimersandstatus
+    /// H/V timer: 14 clocks after the dot HTIME begins, which for the last dots is in the next
+    /// line; and for HTIME 0, or without it, 1374 clocks after the start of the line before.
+    /// https://wiki.superfamicom.org/timing
     fn timer_hits(&self) -> bool {
         let across = (self.nmitimen & 0x10) != 0;
         let down = (self.nmitimen & 0x20) != 0;
-        let at = if across && self.htime != 0 { (self.htime & 0x1FF) * 4 + 14 } else { 10 };
-        if self.h != at {
+        if !across || self.htime == 0 {
+            return self.h.wrapping_add(self.length_before) == 1374
+                && (!down || self.v == self.vtime);
+        }
+        let (line, place) = if self.h >= 14 {
+            (self.v, self.h - 14)
+        } else {
+            (self.line_before, self.length_before.wrapping_add(self.h).wrapping_sub(14))
+        };
+        if place != (self.htime & 0x1FF) * 4 || self.htime > 339 || (down && line != self.vtime) {
             return false;
         }
-        !down || self.v == self.vtime
+        // Dot 153 is dead on the short line and on every frame's last.
+        self.htime != 153 || !(self.line_length() == 1360 || self.v.wrapping_add(1) == self.lines())
     }
 
     /// Draws up to the beam, so that a register can change under it.
@@ -158,19 +198,37 @@ impl Snes {
     fn start_pads(&mut self) {
         self.serial = self.pads;
         self.joy = [0; 2];
-        self.auto_left = 16;
+        self.auto_left = PAD_STEPS;
         self.auto_wait = 0;
     }
 
-    /// The automatic reading takes 4224 clocks: one bit in 256, after a strobe.
+    /// The pads take their buttons while a strobe is up: the program's, or the automatic one, which
+    /// lasts for the first step.
+    pub fn strobed(&self) -> bool {
+        self.strobe || self.auto_left == PAD_STEPS
+    }
+
+    /// The automatic reading takes 4224 clocks: the strobe, a pause, and then for each bit a step
+    /// that clocks the pads and one that shifts the bit into the result.
+    /// The whole time is anomie's; the order within it is described by others and UNPINNED.
     fn step_pads(&mut self) {
+        if self.strobed() {
+            self.serial = self.pads;
+        }
         self.auto_wait = self.auto_wait.wrapping_add(2);
-        if self.auto_wait >= 264 {
-            self.auto_wait = 0;
-            self.auto_left = self.auto_left.wrapping_sub(1);
-            for i in 0..2 {
-                self.joy[i] = (self.joy[i] << 1) | (self.serial[i] >> 15);
-                self.serial[i] = (self.serial[i] << 1) | 1;
+        if self.auto_wait < 128 {
+            return;
+        }
+        self.auto_wait = 0;
+        self.auto_left = self.auto_left.wrapping_sub(1);
+        if self.auto_left == PAD_STEPS - 1 {
+            return;
+        }
+        for i in 0..2 {
+            if (self.auto_left & 1) != 0 {
+                self.auto_bits[i] = self.pull(i);
+            } else {
+                self.joy[i] = (self.joy[i] << 1) | (self.auto_bits[i] as u16);
             }
         }
     }

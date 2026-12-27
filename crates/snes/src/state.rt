@@ -58,12 +58,17 @@ fn save_clock(s: &Snes, out: &mut Vec<u8>) {
     put_u32(out, s.apu_hz);
     put_u32(out, s.wram_at);
     put_u8(out, s.mdr);
+    put_u8(out, s.inner);
     put_u16(out, s.h);
     put_u16(out, s.v);
     put_bool(out, s.field);
-    // Only the place on DMA's grid can matter later: `clock` is only added to and looked at in
-    // `& 7`, and adding keeps the low bits right whatever the high ones are.
-    put_u8(out, (s.clock & 7) as u8);
+    put_u16(out, s.line_before);
+    put_u16(out, s.length_before);
+    put_bool(out, s.shown);
+    // Only the place on the grids can matter later, and the widest is of 256 clocks: `clock` is
+    // only added to and looked at in its low bits, and adding keeps them right whatever the high
+    // ones are.
+    put_u8(out, (s.clock & 0xFF) as u8);
     put_u64(out, s.apu_due);
     put_bool(out, s.refresh);
     put_u8(out, s.nmitimen);
@@ -72,6 +77,8 @@ fn save_clock(s: &Snes, out: &mut Vec<u8>) {
     put_u16(out, s.vtime);
     put_bool(out, s.nmi_flag);
     put_bool(out, s.irq_flag);
+    put_u8(out, s.irq_hold);
+    put_bool(out, s.nmi_seen);
     put_bool(out, s.fast_rom);
 }
 
@@ -84,10 +91,14 @@ fn load_clock(s: &mut Snes, from: &mut Reader) {
     }
     s.wram_at = from.below_u32(0x20000);
     s.mdr = from.u8();
+    s.inner = from.u8();
     s.h = from.below_u16(1368);
     s.v = from.below_u16(313);
     s.field = from.bool();
-    s.clock = from.below(8) as u32;
+    s.line_before = from.below_u16(313);
+    s.length_before = from.below_u16(1369);
+    s.shown = from.bool();
+    s.clock = from.u8() as u32;
     s.apu_due = from.u64();
     if s.apu_due >= apu_share(s.pal) {
         from.reject();
@@ -99,6 +110,8 @@ fn load_clock(s: &mut Snes, from: &mut Reader) {
     s.vtime = from.u16();
     s.nmi_flag = from.bool();
     s.irq_flag = from.bool();
+    s.irq_hold = from.u8();
+    s.nmi_seen = from.bool();
     s.fast_rom = from.bool();
 }
 
@@ -117,7 +130,9 @@ fn save_units(s: &Snes, out: &mut Vec<u8>) {
         put_u16(out, s.joy[i]);
     }
     put_u8(out, s.auto_left);
-    put_u16(out, s.auto_wait);
+    put_u8(out, s.auto_wait);
+    put_u8(out, s.auto_bits[0]);
+    put_u8(out, s.auto_bits[1]);
     for i in 0..8 {
         save_channel(&s.channels[i], out);
     }
@@ -131,7 +146,6 @@ fn save_units(s: &Snes, out: &mut Vec<u8>) {
     put_u32(out, if s.dma_running { s.dma_clocks } else { 0 });
     put_bool(out, s.hdma_setup);
     put_bool(out, s.hdma_line);
-    put_u8(out, s.last_length);
 }
 
 fn load_units(s: &mut Snes, from: &mut Reader) {
@@ -147,8 +161,9 @@ fn load_units(s: &mut Snes, from: &mut Reader) {
         s.serial[i] = from.u16();
         s.joy[i] = from.u16();
     }
-    s.auto_left = from.below(17);
-    s.auto_wait = from.u16();
+    s.auto_left = from.below(34);
+    s.auto_wait = from.u8();
+    s.auto_bits = [from.below(2), from.below(2)];
     for i in 0..8 {
         s.channels[i] = load_channel(from);
     }
@@ -161,7 +176,6 @@ fn load_units(s: &mut Snes, from: &mut Reader) {
     s.dma_clocks = from.u32();
     s.hdma_setup = from.bool();
     s.hdma_line = from.bool();
-    s.last_length = from.below(13);
 }
 
 fn save_registers(s: &Snes, out: &mut Vec<u8>) {

@@ -41,11 +41,27 @@ pub struct PowerOn {
     pub apu_hz: u32,
     /// How far into its first cycle the sound unit is, in 256ths.
     pub apu_phase: u8,
+    /// Where the beam is: the line, and master clocks into it. Consoles differ, and one differs
+    /// from day to day: https://forums.nesdev.org/viewtopic.php?p=305289
+    pub v: u16,
+    pub h: u16,
 }
 
 impl PowerOn {
     pub fn nominal(pal: bool) -> PowerOn {
-        PowerOn { pal, a: 0, x: 0, y: 0, wram: 0x55, sound_ram: 0, vram: 0, apu_hz: 1024000, apu_phase: 0 }
+        PowerOn {
+            pal,
+            a: 0,
+            x: 0,
+            y: 0,
+            wram: 0x55,
+            sound_ram: 0,
+            vram: 0,
+            apu_hz: 1024000,
+            apu_phase: 0,
+            v: 0,
+            h: 0,
+        }
     }
 }
 
@@ -79,13 +95,22 @@ pub struct Snes {
     pub wram_at: u32,
     /// The last byte on the data bus, which is what an address with nothing behind it reads as.
     pub mdr: u8,
+    /// The CPU has a second bus inside, for its own registers: the last byte it read, from anywhere.
+    /// Their open bits show it. https://snes.nesdev.org/wiki/Open_bus
+    inner: u8,
 
     pub pal: bool,
     /// Master clocks into the line, and the line.
     pub h: u16,
     pub v: u16,
     pub field: bool,
-    /// Master clocks since power on. Only its low bits matter, for DMA's alignment.
+    /// The line before, and its length.
+    line_before: u16,
+    length_before: u16,
+    /// This frame's picture has been given out.
+    shown: bool,
+    /// Master clocks since reset. Only its low eight bits matter: DMA, the refreshing of WRAM and
+    /// the automatic pad reading keep to grids of 8 and 256 clocks.
     pub clock: u32,
     apu_hz: u32,
     apu_due: u64,
@@ -98,6 +123,10 @@ pub struct Snes {
     pub vtime: u16,
     pub nmi_flag: bool,
     pub irq_flag: bool,
+    /// Clocks for which reading the timer's flag will not clear it yet.
+    irq_hold: u8,
+    /// The NMI line fell since the CPU last looked.
+    nmi_seen: bool,
     pub fast_rom: bool,
 
     pub factor: u8,
@@ -113,7 +142,8 @@ pub struct Snes {
     serial: [u16; 2],
     pub joy: [u16; 2],
     auto_left: u8,
-    auto_wait: u16,
+    auto_wait: u8,
+    auto_bits: [u8; 2],
 
     pub channels: [Channel; 8],
     pub dma_on: u8,
@@ -125,13 +155,13 @@ pub struct Snes {
     dma_clocks: u32,
     hdma_setup: bool,
     hdma_line: bool,
-    /// The length of the CPU's last cycle, which DMA falls back into step with.
-    last_length: u8,
 }
 
 impl Snes {
     pub fn power_on(cart: Cart, ipl: [u8; 64], on: &PowerOn) -> Snes {
         let hz = if on.apu_hz < 900000 || on.apu_hz > 1200000 { 1024000 } else { on.apu_hz };
+        let v = if on.v < 262 { on.v } else { 0 };
+        let h = if on.h < 1360 { on.h & 0xFFFE } else { 0 };
         Snes {
             cpu: Cpu::power_on(on.a, on.x, on.y),
             apu: Apu::power_on(ipl, Bytes::new(0x10000, on.sound_ram)),
@@ -140,11 +170,15 @@ impl Snes {
             wram: Bytes::new(0x20000, on.wram),
             wram_at: 0,
             mdr: 0,
+            inner: 0,
             pal: on.pal,
-            h: 0,
-            v: 0,
+            h,
+            v,
             field: false,
-            clock: 0,
+            line_before: if v == 0 { 261 } else { v - 1 },
+            length_before: 1364,
+            shown: false,
+            clock: (v as u32).wrapping_mul(1364).wrapping_add(h as u32),
             apu_hz: hz,
             apu_due: (on.apu_phase as u64).wrapping_mul(clock::apu_share(on.pal)) / 256,
             refresh: false,
@@ -154,6 +188,8 @@ impl Snes {
             vtime: 0x1FF,
             nmi_flag: false,
             irq_flag: false,
+            irq_hold: 0,
+            nmi_seen: false,
             fast_rom: false,
             factor: 0xFF,
             dividend: 0xFFFF,
@@ -168,6 +204,7 @@ impl Snes {
             joy: [0; 2],
             auto_left: 0,
             auto_wait: 0,
+            auto_bits: [0; 2],
             channels: [Channel::new(); 8],
             dma_on: 0,
             hdma_on: 0,
@@ -178,12 +215,27 @@ impl Snes {
             dma_clocks: 0,
             hdma_setup: false,
             hdma_line: false,
-            last_length: 6,
         }
     }
 
-    /// The RESET line: every chip starts over, and every memory keeps what it held.
+    /// The RESET line: every chip starts over, and every memory keeps what it held. So do the
+    /// registers for multiplication, the timers and DMA.
+    /// https://problemkaputt.de/fullsnes.htm (I/O map)
+    /// The beam goes to a known place, and with it the grids that DMA and the rest keep to:
+    /// https://wiki.superfamicom.org/timing . Which place is UNPINNED.
     fn reset(&mut self) {
+        self.h = 0;
+        self.v = 0;
+        self.field = false;
+        self.line_before = 261;
+        self.length_before = 1364;
+        self.shown = false;
+        self.clock = 0;
+        self.refresh = false;
+        self.irq_hold = 0;
+        self.nmi_seen = false;
+        self.multiply_left = 0;
+        self.divide_left = 0;
         self.apu.reset();
         self.ppu.reset();
         self.nmitimen = 0;
@@ -199,6 +251,7 @@ impl Snes {
         self.dma_running = false;
         self.hdma_setup = false;
         self.hdma_line = false;
+        self.ppu.begin_line(0, false);
     }
 
     /// One step. See the top of this file.
@@ -207,7 +260,10 @@ impl Snes {
         out.frame = false;
         self.pads = input.pads;
         if input.reset {
+            // It cuts the CPU's cycle short, so that what follows does not depend on it.
+            self.cpu.clock(self.mdr, Lines { nmi: false, irq: false, reset: true });
             self.reset();
+            return;
         }
         if self.refresh {
             self.refresh = false;
@@ -221,15 +277,20 @@ impl Snes {
         } else if self.dma_on != 0 && self.dma_wait == 0 {
             self.step_dma(out);
         } else {
-            self.cpu_cycle(input.reset, out);
+            self.cpu_cycle(out);
         }
     }
 
-    fn cpu_cycle(&mut self, reset: bool, out: &mut Output) {
+    /// The length of the CPU's next cycle.
+    fn next_length(&self) -> u8 {
+        let pins = self.cpu.pins();
+        if pins.valid { self.length(pins.addr) } else { 6 }
+    }
+
+    fn cpu_cycle(&mut self, out: &mut Output) {
         self.step_math();
         let pins = self.cpu.pins();
-        let length = if pins.valid { self.length(pins.addr) } else { 6 };
-        self.last_length = length;
+        let length = self.next_length();
         let mut data = pins.data;
         if !pins.valid {
             self.advance(length, out);
@@ -239,13 +300,17 @@ impl Snes {
             self.advance(length, out);
             self.write(pins.addr, pins.data, out);
         } else {
-            // It is taken from the bus a little before the end: UNPINNED, 4 clocks.
+            // It is taken from the bus a little before the end. Four clocks fit this: writing $4201
+            // latches the beam's place a dot later than reading $2137 does.
+            // https://wiki.superfamicom.org/timing
             self.advance(length.wrapping_sub(4), out);
             data = self.read(pins.addr, out);
+            self.inner = data;
             self.advance(4, out);
         }
-        let nmi = self.nmi_flag && (self.nmitimen & 0x80) != 0;
-        self.cpu.clock(data, Lines { nmi, irq: self.irq_flag, reset });
+        let nmi = self.nmi_seen || (self.nmi_flag && (self.nmitimen & 0x80) != 0);
+        self.nmi_seen = false;
+        self.cpu.clock(data, Lines { nmi, irq: self.irq_flag, reset: false });
         if self.dma_wait > 0 {
             self.dma_wait -= 1;
         }

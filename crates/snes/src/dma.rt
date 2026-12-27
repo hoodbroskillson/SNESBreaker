@@ -1,6 +1,9 @@
 //! DMA and HDMA: eight channels between the A bus and the B bus, 8 master clocks a byte.
 //!
-//! Reference: https://snes.nesdev.org/wiki/DMA_registers
+//! References:
+//! - https://snes.nesdev.org/wiki/DMA_registers
+//! - https://wiki.superfamicom.org/timing (what each part costs)
+//! - https://wiki.superfamicom.org/dma-and-hdma (HDMA step by step)
 #![dialect(Rust)]
 
 use crate::{Output, Snes};
@@ -92,7 +95,7 @@ impl Snes {
             9 => (c.table >> 8) as u8,
             10 => c.line,
             11 | 15 => c.unused,
-            _ => self.mdr,
+            _ => self.inner,
         }
     }
 
@@ -118,15 +121,18 @@ impl Snes {
         self.channels[i] = c;
     }
 
-    /// Waits for the 8-clock grid that all DMA keeps to.
+    /// Waits for the 8-clock grid that all DMA keeps to, counted from reset: 2 to 8 clocks, never 0.
     fn align(&mut self, out: &mut Output) {
         let past = (self.clock & 7) as u8;
         self.advance((8 - past) & 0xFE, out);
     }
 
-    /// Falls back into step with the CPU.
+    /// Falls back into step with the CPU: the whole pause is a multiple of the length of the cycle
+    /// that the CPU was about to run. Again never 0 clocks.
     fn realign(&mut self, out: &mut Output) {
-        let length = if self.last_length == 0 { 6 } else { self.last_length };
+        let next = self.next_length();
+        // The prover wants to see that this divisor is no zero.
+        let length = if next == 0 { 6 } else { next };
         let past = (self.dma_clocks % (length as u32)) as u8;
         self.advance(length.wrapping_sub(past) & 0xFE, out);
     }
@@ -184,10 +190,10 @@ impl Snes {
                 self.stop_dma(i);
                 self.channels[i].table = self.channels[i].a;
                 self.channels[i].line = 0;
-                self.next_entry(i, out);
+                self.next_entry(i, false, out);
             }
         }
-        if alone {
+        if alone || !self.dma_running {
             self.realign(out);
         }
     }
@@ -224,8 +230,9 @@ impl Snes {
         self.read_a(long(c.bank, c.table), out)
     }
 
-    /// Reads the table's next entry once the lines of the last one have passed.
-    fn next_entry(&mut self, i: usize, out: &mut Output) {
+    /// Reads the table's next entry once the lines of the last one have passed. A table that ends
+    /// on the last channel still running gives only the high byte of its indirect address.
+    fn next_entry(&mut self, i: usize, last: bool, out: &mut Output) {
         let n = i & 7;
         if (self.channels[n].line & 0x7F) != 0 {
             // The byte is fetched all the same.
@@ -237,7 +244,7 @@ impl Snes {
         self.channels[n].ended = line == 0;
         self.channels[n].moves = line != 0;
         if self.channels[n].indirect() {
-            let first = self.table_byte(n, out) as u16;
+            let first = if last && line == 0 { 0 } else { self.table_byte(n, out) as u16 };
             let second = self.table_byte(n, out) as u16;
             self.channels[n].count = first | (second << 8);
         }
@@ -270,12 +277,24 @@ impl Snes {
                 let line = self.channels[i].line.wrapping_sub(1);
                 self.channels[i].line = line;
                 self.channels[i].moves = (line & 0x80) != 0;
-                self.next_entry(i, out);
+                let last = self.last_active(i);
+                self.next_entry(i, last, out);
             }
         }
-        if alone {
+        // A DMA that HDMA cut short leaves the CPU to fall into step here.
+        if alone || !self.dma_running {
             self.realign(out);
         }
+    }
+
+    fn last_active(&self, i: usize) -> bool {
+        let mut last = true;
+        for other in 0..8usize {
+            if other > i && self.active(other) {
+                last = false;
+            }
+        }
+        last
     }
 
     fn move_unit(&mut self, i: usize, out: &mut Output) {

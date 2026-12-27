@@ -26,9 +26,24 @@ fn high(value: u16) -> u8 {
     (value >> 8) as u8
 }
 
+/// An interrupt begins with the fetch of the opcode that it will not run.
+/// https://wiki.superfamicom.org/timing
+fn discarded_fetch(cpu: &Cpu) -> bool {
+    cpu.op == OP_HWI && cpu.step == 0 && cpu.hw != Hardware::Reset
+}
+
 pub fn pins(cpu: &Cpu) -> Pins
     ensures bus { result.addr < 2 ^ 24 }
 {
+    if discarded_fetch(cpu) {
+        return Pins {
+            addr: cpu.program_address(),
+            data: 0,
+            write: false,
+            valid: true,
+            program: true,
+        };
+    }
     match cpu.micro() {
         U_OPL | U_OPH | U_OPB | U_OPW => Pins {
             addr: cpu.program_address(),
