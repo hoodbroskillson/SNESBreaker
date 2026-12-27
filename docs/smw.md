@@ -122,5 +122,9 @@ Island 2, 3 and 4 and Iggy's Castle, to the map beyond, with 7E1F2E (exits found
 the explorer also tells places apart by the block on which the boss stands. Without that it won the fight
 once in three runs; with it, three times in three from the same state, in 5 to 30 seconds.
 Threads share the explorer's
-work, so two runs with one seed differ; the movies do not. In Yoshi's Island 4 `--along` did not work: its
-states gather in the water at x = 600 hex and none gets out.
+work, so two runs with one seed differ; the movies do not.
+
+With `--along`, the followed movie's own state is always among those kept. That matters: in Yoshi's Island
+4 the search alone gathered in the water and never got out, however wide it was. Now the movie passes it
+there and it goes on from the movie, so the outcome is never slower than what it began with. That took a
+way of 1878 frames through this level to 1494 in 230 s.

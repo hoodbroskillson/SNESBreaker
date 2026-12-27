@@ -7,6 +7,7 @@ Mario then stands. The game itself walks him there when a level opens the way.
 
 With --along it does not look for the ones furthest to the right but for the ones furthest along the
 way of that movie, one that explore.py found. It has to be a movie that begins as this one does.
+That movie's own state is always among those kept, so what comes out is no slower.
 
 It writes a movie of button presses, for `snesbreaker run ROM --movie MOVIE`. The search is a beam
 search: from each state kept, every choice is held for some frames, and of the states that come of
@@ -26,16 +27,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import B, LEFT, RIGHT, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
-IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A
+IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA, WATER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A, 0x75
 SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites is, and its x
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
-           SPRITES, SPRITE_X)
+           SPRITES, SPRITE_X, WATER)
 KOOPA_KID = 0x29
 DYING = 9
 
 LAYERS = 1200
+SWIMMING = 400    # what it costs to be in the water, where he is slow and hard to get out
 
 
 class Mario:
@@ -49,7 +51,7 @@ class Mario:
         self.x = int.from_bytes(seen[4][:2], "little", signed=True) + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
-        self.sprites = seen[10], seen[11]
+        self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
 
     def boss(self):
         """Which block the boss of the castle is on, if there is one."""
@@ -143,14 +145,15 @@ class Kept:
 
     def __init__(self, path, mario, pads, along=0):
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
-        self.score = mario.score() if along == 0 else along * 4 + mario.x_speed
+        self.score = mario.score() if along == 0 else along * 4 + mario.x_speed - (SWIMMING if mario.swims else 0)
 
 
 class Route:
     """The way through the level that a movie takes."""
     NEAR = 16
 
-    def __init__(self, places):
+    def __init__(self, places, pads):
+        self.pads = pads
         self.last = {}
         for i, (x, y) in enumerate(places):
             self.last[x // self.NEAR, y // self.NEAR] = i + 1
@@ -168,21 +171,25 @@ def read(path):
 
 def route(console, path):
     """Follows a movie from the frame at which the console stands to the end of the level."""
-    places = []
+    places, pads = [], []
     for first, second in read(path)[console.frames:]:
         mario = Mario(console.step(first, 1, second))
+        pads.append(first)
         if mario.lost() or mario.ended:
             break
         places.append((mario.x, mario.y))
-    return Route(places)
+    return Route(places, pads)
 
 
-def expand(free, state, pads, path, way):
+def expand(free, state, pads, path, way, known=False):
     """One choice from one state. Returns the state it leads to, unless he is lost."""
     console = free.get()
     try:
         console.load_file(state.path)
-        mario, pads = hold(console, pads)
+        if known:
+            mario = Mario(console.play(pads))
+        else:
+            mario, pads = hold(console, pads)
         if mario.lost():
             return None
         console.save_file(path)
@@ -211,23 +218,31 @@ def choose(made, beam):
     return here
 
 
-def search(consoles, beam, hold, folder, way):
+def search(consoles, beam, hold_for, folder, way):
     """Returns the pads that end the level, from the first console as it stands."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
     here = [Kept(start, Mario(consoles[0].step(0, 0)), [])]
+    guide = here[0]
     free = queue.SimpleQueue()
     for console in consoles:
         free.put(console)
     with ThreadPoolExecutor(len(consoles)) as pool:
         for layer in range(LAYERS):
             jobs = [(state, pads) for state in here
-                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold)]
+                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for)]
             tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way)
                      for i, (state, pads) in enumerate(jobs)]
+            known = None
+            if way:
+                step = way.pads[layer * hold_for:(layer + 1) * hold_for]
+                known = pool.submit(expand, free, guide, step, os.path.join(folder, f"{layer}-guide"), way, True)
             made = [state for task in tasks if (state := task.result())]
             for state in here:
                 os.remove(state.path)
+            if known:
+                guide = known.result()
+                made.append(guide)
             if not made:
                 raise SystemExit("every state was lost")
             won = [state for state in made if state.mario.ended]
@@ -235,13 +250,15 @@ def search(consoles, beam, hold, folder, way):
                 # Whichever counts down furthest got there first.
                 return min(won, key=lambda s: s.mario.ended).pads
             here = choose(made, beam)
+            if way and guide not in here:
+                here.append(guide)
             for state in made:
                 if state not in here:
                     os.remove(state.path)
             if layer % 20 == 0:
                 best = here[0].mario
-                print(f"{(layer + 1) * hold} frames: x {best.x:#x} y {best.y:#x}, "
-                      f"{len(here)} states" + (f", {here[0].along} along" if way else ""), flush=True)
+                print(f"{(layer + 1) * hold_for} frames: x {best.x:#x} y {best.y:#x}, "
+                      f"{len(here)} states" + (f", {here[0].along} along, the movie {guide.along}" if way else ""), flush=True)
     raise SystemExit("the level was not finished")
 
 
