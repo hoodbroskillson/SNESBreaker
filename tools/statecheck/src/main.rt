@@ -6,6 +6,7 @@
 //! so holds other values in every field, loads a state and has to go on exactly as the first one:
 //!
 //! - every EVERY steps, for LIVES steps, comparing the output of each step and the state at the end;
+//!   one in 32 of these goes on for at least 3000 steps and draws, comparing the lines it drew;
 //! - once in LONG checks to the end of the run, comparing the state once a frame too, and the
 //!   picture from the first whole frame on;
 //! - and damaged states: a refused one has to leave the console as it was, and an accepted one has
@@ -49,6 +50,8 @@ struct Other {
     until: u64,
     /// Frames begun since then: the picture of the first is not whole.
     frames: u32,
+    /// The line it was loaded in.
+    line: usize,
 }
 
 struct Random {
@@ -158,6 +161,7 @@ impl Run {
             from: self.step,
             until: self.step.saturating_add(lives),
             frames: 0,
+            line: self.a.v as usize,
         });
         None
     }
@@ -183,6 +187,14 @@ impl Run {
                 self.compared += 1;
                 let want = state::save(&self.a);
                 let have = state::save(&b.snes);
+                if b.out.video.on && b.frames == 0 {
+                    // Only whole lines that both drew: from the second after it was loaded.
+                    let first = (b.line + 1).min(239) * 512;
+                    let end = (self.a.v as usize).saturating_sub(2).min(239) * 512;
+                    if first < end && b.out.video.pixels[first..end] != self.out.video.pixels[first..end] {
+                        return Some(format!("step {}: other lines than the state from step {}", self.step, b.from));
+                    }
+                }
                 if want != have {
                     return Some(format!("step {}, from step {}: {}", self.step, b.from, first_difference(&want, &have)));
                 }
@@ -208,7 +220,7 @@ fn check(image: &[u8], frames: u64, every: u64, lives: u64, long: u64, pal: bool
         kinds: [0; 8],
         compared: 0,
     };
-    for _ in 0..(lives / every + 2 + 12) {
+    for _ in 0..(lives / every + lives.max(3000) / (every * 32) + 3 + 12) {
         run.spare.push(console(image, pal, true));
     }
     let mut victim = console(image, pal, true);
@@ -224,7 +236,9 @@ fn check(image: &[u8], frames: u64, every: u64, lives: u64, long: u64, pal: bool
             if to_end {
                 longs += 1;
             }
-            if let Some(wrong) = run.fork(if to_end { u64::MAX } else { lives }, to_end) {
+            let draws = saved % 32 == 0;
+            let lives = if to_end { u64::MAX } else if draws { lives.max(3000) } else { lives };
+            if let Some(wrong) = run.fork(lives, to_end || draws) {
                 return Some(wrong);
             }
         }

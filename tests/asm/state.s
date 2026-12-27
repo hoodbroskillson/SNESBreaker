@@ -69,6 +69,8 @@ wait_byte:
         lda #$1F
         sta $212C
         sta $212D
+        lda #$60                ; sprites of 16 and 32 dots: too many on a line
+        sta $2101
         lda #$02
         sta $2130
         lda #$3F
@@ -165,6 +167,17 @@ main:
         ldy #$0100
         mvn #$00, #$7E
         plb
+        sei
+        lda seed                ; another direct page for a moment
+        and #$01FF
+        tcd
+        lda $20
+        pha
+        lda #$0000
+        tcd
+        pla
+        sta $2A
+        cli
         sep #$20
 
 ; DMA on two channels at once: to VRAM, and from WRAM to CGRAM.
@@ -225,9 +238,11 @@ main:
         sta $3F
         lda seed
         sta $430B,x             ; one byte of a channel that is not in use, or the unused one
+        cpx #$0004              ; now and then only, so that what is there gets used
+        bcs :+
         sta $210D
         sta $210E
-        sta $2110
+:       sta $2110
         lda $4213
         eor #$80
         sta $4201
@@ -235,9 +250,9 @@ main:
         sta $2121
         sta $2122
         sta $2132
-        cpx #$0020
+        cpx #$0019
         bcs :+
-        sta $211C,x             ; matrix, windows, layers: from $211C to $213B
+        sta $2123,x             ; windows, layers, the counters' latch: from $2123 to $213B
 :
         lda #$1F
         sta $212C
@@ -261,8 +276,10 @@ main:
         sta $33
         lda seed
         sta $2102
-        sta $2104
         sta $2141
+        sta $2104
+        lda seed+1
+        sta $2104
         lda $2142
         sta $34
         lda $2143
@@ -279,6 +296,9 @@ nmi:
         rep #$30
         pha
         phx
+        phd
+        lda #$0000
+        tcd
         sep #$20
         lda f:$004210
         rep #$20
@@ -294,13 +314,35 @@ nmi:
         lda frames
         and #$09                ; overscan off; interlace and pseudo hi-res come and go
         sta $2133
-        lda $4218
+        lda frames
+        and #$07
+        sta $2105               ; every mode has its frame
+        bne :+                  ; what mode 7 shows was written seven frames before
+        lda seed
+        sta $211B               ; mode 7: about the size of the picture, turned a little
+        lda #$01
+        sta $211B
+        lda seed+1
+        sta $211C
+        stz $211C
+        sta $211D
+        stz $211D
+        sta $211E
+        lda #$01
+        sta $211E
+        lda frames
+        sta $211F
+        stz $211F
+        sta $2120
+        stz $2120
+:       lda $4218
         sta $38
         lda #$01
         sta $4016
         stz $4016
         lda $4016
         rep #$30
+        pld
         plx
         pla
         rti
@@ -335,7 +377,7 @@ levels: .byte $0F, $0C, $09, $06, $03
 
 ; SPC700 code, by hand. It starts at $0200.
 sound:
-        .byte $8F, $6C, $F2, $8F, $00, $F3      ; FLG = 0: sound on, echo writes on
+        .byte $8F, $6C, $F2, $8F, $1E, $F3      ; FLG: sound on, echo writes on, fast noise
         .byte $8F, $6D, $F2, $8F, $20, $F3      ; ESA = $20
         .byte $8F, $7D, $F2, $8F, $01, $F3      ; EDL = 1
         .byte $8F, $0D, $F2, $8F, $40, $F3      ; EFB
@@ -343,15 +385,20 @@ sound:
         .byte $8F, $0F, $F2, $8F, $7F, $F3      ; FIR 0
         .byte $8F, $2C, $F2, $8F, $40, $F3      ; EVOL left
         .byte $8F, $0C, $F2, $8F, $60, $F3      ; MVOL left
-        .byte $8F, $5D, $F2, $8F, $03, $F3      ; DIR = $0300: whatever is there
+        .byte $8F, $5D, $F2, $8F, $03, $F3      ; DIR = $0300
         .byte $8F, $00, $F2, $8F, $50, $F3      ; voice 0's volume and pitch
         .byte $8F, $03, $F2, $8F, $08, $F3
         .byte $8F, $05, $F2, $8F, $8F, $F3      ; ADSR
         .byte $8F, $06, $F2, $8F, $4A, $F3
-        .byte $8F, $3D, $F2, $8F, $02, $F3      ; noise on voice 1
-        .byte $8F, $10, $F2, $8F, $30, $F3
-        .byte $8F, $17, $F2, $8F, $7F, $F3
-        .byte $8F, $4C, $F2, $8F, $03, $F3      ; key on
+        .byte $8F, $10, $F2, $8F, $30, $F3      ; voice 1: pitch modulated by voice 0
+        .byte $8F, $12, $F2, $8F, $77, $F3
+        .byte $8F, $13, $F2, $8F, $05, $F3
+        .byte $8F, $17, $F2, $8F, $F4, $F3      ; GAIN: a bent line
+        .byte $8F, $2D, $F2, $8F, $02, $F3
+        .byte $8F, $20, $F2, $8F, $28, $F3      ; voice 2: noise
+        .byte $8F, $27, $F2, $8F, $7F, $F3
+        .byte $8F, $3D, $F2, $8F, $04, $F3
+        .byte $8F, $4C, $F2, $8F, $07, $F3      ; key on
         .byte $8F, $05, $FA                     ; timers 0-2
         .byte $8F, $09, $FB
         .byte $8F, $33, $FC
@@ -365,12 +412,20 @@ sound_loop:
         .byte $E4, $FE                          ; mov a,$FE
         .byte $9E                               ; div ya,x
         .byte $C4, $F7                          ; mov $F7,a
-        .byte $8F, $4C, $F2                     ; key on again, now and then
-        .byte $E4, $F5
-        .byte $28, $03                          ; and a,#3
-        .byte $C4, $F3
+        .byte $CD, $CF, $BD, $2D, $AE           ; another stack: mov x,#$CF; mov sp,x; push a; pop a
+        .byte $E2, $10, $B3, $10, $02, $AB, $11 ; set1 $10.7; bbc $10.5,+2; inc $11
+        .byte $E4, $11, $C4, $F4                ; mov $F4,$11
+        .byte $E4, $F5                          ; key on again, now and then
+        .byte $28, $3F                          ; and a,#$3F
+        .byte $D0, $06                          ; bne: over the two writes
+        .byte $8F, $4C, $F2, $8F, $07, $F3
         .byte $2F, <(sound_loop - sound_here)
 sound_here:
+        .res $100 - (sound_here - sound), $00
+        .word $0304, $030D                      ; the directory: one sample, and where it loops
+        .byte $B4, $17, $52, $E9, $C3, $08, $7F, $91, $2D       ; filter 1
+        .byte $98, $31, $F2, $4E, $D7, $6A, $05, $8C, $19       ; filter 2
+        .byte $9F, $E1, $24, $B3, $70, $5F, $A8, $1C, $42       ; filter 3, the end, looping
 sound_end:
 
 .segment "HEADER"
