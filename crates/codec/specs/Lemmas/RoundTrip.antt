@@ -1,0 +1,75 @@
+-- Reading back what was written: each decoder undoes its encoder, whatever follows, and a source
+-- that was good stays good.
+--
+-- The arithmetic and the list of lemmas follow crates/apu/proofs/Codec.antt of RATNes
+-- (https://github.com/mikolalysenko/ratnes, MIT, Copyright (c) 2026 Mikola Lysenko).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.codec.specs use
+    Source, and_then, bounded, decode_below, decode_below_u16, decode_below_u32, decode_bool,
+    decode_bytes, decode_u16, decode_u32, decode_u64, decode_u8, encode_bool, encode_u16, encode_u32,
+    encode_u64, encode_u8
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.Bool use leb, ltb
+from native.List use drop, drop_left, length, take, take-append_of_le, take-length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌, ◌∷◌, []
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A source from which nothing wrong was read yet, with these bytes left.
+abbrev pub good : List ℕ → Source
+good rest = record { bad = false; rest = rest }
+
+pub of_little_endian-little_endian :
+  (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+of_little_endian-little_endian zero n h = omega h
+of_little_endian-little_endian (suc count) n h =
+  let q_lt : n / 256 < 256 ^ count = grind only (h) in
+  let ih = of_little_endian-little_endian count (n / 256) q_lt in
+  grind only (ih)
+
+pub u8-again : (v : ℕ) (rest : List ℕ) → decode_u8 (good (encode_u8 v ++ rest)) ≡ (v, good rest)
+u8-again _ _ = refl
+
+pub bool-again : (b : Bool) (rest : List ℕ) → decode_bool (good (encode_bool b ++ rest)) ≡ (b, good rest)
+bool-again false _ = refl
+bool-again true _ = refl
+
+pub u16-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 16 →
+  decode_u16 (good (encode_u16 v ++ rest)) ≡ (v, good rest)
+u16-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 2 v (omega h))
+
+pub u32-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 32 →
+  decode_u32 (good (encode_u32 v ++ rest)) ≡ (v, good rest)
+u32-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 4 v (omega h))
+
+pub u64-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 →
+  decode_u64 (good (encode_u64 v ++ rest)) ≡ (v, good rest)
+u64-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 8 v (omega h))
+
+pub bounded-same : (limit v : ℕ) (rest : List ℕ) → v < limit →
+  bounded limit (v, good rest) ≡ (v, good rest)
+bounded-same limit v rest h = grind only (h)
+
+pub below-again : (limit v : ℕ) (rest : List ℕ) → v < limit →
+  decode_below limit (good (encode_u8 v ++ rest)) ≡ (v, good rest)
+below-again limit v rest h = bounded-same limit v rest h
+
+pub below_u16-again : (limit v : ℕ) (rest : List ℕ) → v < limit → limit ≤ 2 ^ 16 →
+  decode_below_u16 limit (good (encode_u16 v ++ rest)) ≡ (v, good rest)
+below_u16-again limit v rest h small =
+  ap (bounded limit) (u16-again v rest (omega (h, small))) ∙ bounded-same limit v rest h
+
+pub below_u32-again : (limit v : ℕ) (rest : List ℕ) → v < limit → limit ≤ 2 ^ 32 →
+  decode_below_u32 limit (good (encode_u32 v ++ rest)) ≡ (v, good rest)
+below_u32-again limit v rest h small =
+  ap (bounded limit) (u32-again v rest (omega (h, small))) ∙ bounded-same limit v rest h
+
+pub bytes-again : (old v rest : List ℕ) → length old ≡ length v →
+  decode_bytes old (good (v ++ rest)) ≡ (v, good rest)
+bytes-again old v rest same = grind (same, length-append v rest, drop_left v rest, take-append_of_le (length v) v rest, take-length v)
+
+-- The step that a proof about a whole chip repeats.
+pub and_then-is : {A B : Type 0} (step : A × Source) (a : A) (s : Source) (next : A → Source → B) →
+  step ≡ (a, s) → and_then step next ≡ next a s
+and_then-is _ _ _ next is = ap (λ p. and_then p next) is

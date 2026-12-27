@@ -7,41 +7,69 @@
 #![targets("x86_64-linux")]
 #![total]
 
-pub fn put_u8(out: &mut Vec<u8>, v: u8) {
+pub fn put_u8(out: &mut Vec<u8>, v: u8)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_u8 v }
+{
     out.push(v);
 }
 
-pub fn put_bool(out: &mut Vec<u8>, v: bool) {
+pub fn put_bool(out: &mut Vec<u8>, v: bool)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_bool v }
+{
     out.push(if v { 1 } else { 0 });
 }
 
-pub fn put_u16(out: &mut Vec<u8>, v: u16) {
+pub fn put_u16(out: &mut Vec<u8>, v: u16)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_u16 v }
+{
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-pub fn put_i16(out: &mut Vec<u8>, v: i16) {
-    put_u16(out, v as u16);
-}
-
-pub fn put_u32(out: &mut Vec<u8>, v: u32) {
+pub fn put_i16(out: &mut Vec<u8>, v: i16)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_i16 v }
+{
     out.extend_from_slice(&v.to_le_bytes());
 }
 
+pub fn put_u32(out: &mut Vec<u8>, v: u32)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_u32 v }
+{
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+pub fn put_u64(out: &mut Vec<u8>, v: u64)
+    ensures bytes { out.new ≡ out.old ++ specs.encode_u64 v }
+{
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+pub fn put_bytes(out: &mut Vec<u8>, v: &[u8])
+    ensures bytes { out.new ≡ out.old ++ v.now }
+{
+    out.extend_from_slice(v);
+}
+
+/// Every reading below `ensures reads` that it computes the decoder of specs/Lib.antt, which is
+/// what the theorems of proofs/Codec.antt speak about.
 pub struct Reader<'a> {
-    data: &'a [u8],
-    pos: usize,
+    /// What is still to be read.
+    rest: &'a [u8],
     bad: bool,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(data: &'a [u8]) -> Reader<'a> {
-        Reader { data, pos: 0, bad: false }
+    pub fn new(data: &'a [u8]) -> Reader<'a>
+        ensures starts { specs.view result ≡ record { bad = false; rest = data.now } }
+    {
+        Reader { rest: data, bad: false }
     }
 
-    pub fn u8(&mut self) -> u8 {
-        if self.pos < self.data.len() {
-            let v = self.data[self.pos];
-            self.pos = self.pos.wrapping_add(1);
+    pub fn u8(&mut self) -> u8
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_u8 (specs.view self.old) }
+    {
+        if self.rest.len() > 0 {
+            let v = self.rest[0];
+            self.rest = &self.rest[1..];
             v
         } else {
             self.bad = true;
@@ -49,51 +77,132 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn u16(&mut self) -> u16 {
-        let low = self.u8() as u16;
-        let high = self.u8() as u16;
-        low | (high << 8)
+    pub fn u16(&mut self) -> u16
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_u16 (specs.view self.old) }
+    {
+        let a = self.u8();
+        let b = self.u8();
+        u16::from_le_bytes([a, b])
     }
 
-    pub fn i16(&mut self) -> i16 {
-        self.u16() as i16
+    pub fn i16(&mut self) -> i16
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_i16 (specs.view self.old) }
+    {
+        let a = self.u8();
+        let b = self.u8();
+        i16::from_le_bytes([a, b])
     }
 
-    pub fn u32(&mut self) -> u32 {
-        let low = self.u16() as u32;
-        let high = self.u16() as u32;
-        low | (high << 16)
+    pub fn u32(&mut self) -> u32
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_u32 (specs.view self.old) }
+    {
+        let a = self.u8();
+        let b = self.u8();
+        let c = self.u8();
+        let d = self.u8();
+        u32::from_le_bytes([a, b, c, d])
     }
 
-    pub fn bool(&mut self) -> bool {
+    pub fn u64(&mut self) -> u64
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_u64 (specs.view self.old) }
+    {
+        let a = self.u8();
+        let b = self.u8();
+        let c = self.u8();
+        let d = self.u8();
+        let e = self.u8();
+        let f = self.u8();
+        let g = self.u8();
+        let h = self.u8();
+        u64::from_le_bytes([a, b, c, d, e, f, g, h])
+    }
+
+    pub fn bool(&mut self) -> bool
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_bool (specs.view self.old) }
+    {
         self.below(2) == 1
     }
 
     /// A byte that has to be less than `limit`.
-    pub fn below(&mut self, limit: u8) -> u8 {
+    pub fn below(&mut self, limit: u8) -> u8
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_below limit (specs.view self.old) }
+        ensures fits { 0 < limit → result < limit }
+    {
         let v = self.u8();
-        if v >= limit {
+        if v < limit {
+            v
+        } else {
             self.bad = true;
             0
-        } else {
+        }
+    }
+
+    pub fn below_u16(&mut self, limit: u16) -> u16
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_below_u16 limit (specs.view self.old) }
+        ensures fits { 0 < limit → result < limit }
+    {
+        let v = self.u16();
+        if v < limit {
             v
+        } else {
+            self.bad = true;
+            0
         }
     }
 
-    /// Fills `out` from the state.
-    pub fn bytes(&mut self, out: &mut [u8]) {
-        for i in 0..out.len() {
-            out[i] = self.u8();
+    pub fn below_u32(&mut self, limit: u32) -> u32
+        ensures reads { (result, specs.view self.new) ≡ specs.decode_below_u32 limit (specs.view self.old) }
+        ensures fits { 0 < limit → result < limit }
+    {
+        let v = self.u32();
+        if v < limit {
+            v
+        } else {
+            self.bad = true;
+            0
         }
     }
 
-    pub fn reject(&mut self) {
+    /// Fills `out` from the state, or leaves it as it was if the state is too short.
+    pub fn bytes(&mut self, out: &mut [u8])
+        ensures reads { (out.new, specs.view self.new) ≡ specs.decode_bytes out.old (specs.view self.old) }
+    {
+        let size = out.len();
+        if size <= self.rest.len() {
+            let (front, rest) = self.rest.split_at(size);
+            out.copy_from_slice(front);
+            self.rest = rest;
+        } else {
+            self.bad = true;
+            self.rest = &[];
+        }
+    }
+
+    pub fn reject(&mut self)
+        ensures { specs.view self.new ≡ record { bad = true; rest = (specs.view self.old).rest } }
+    {
         self.bad = true;
     }
 
+    /// How many bytes are still to be read.
+    pub fn left(&self) -> usize
+        ensures { result ≡ length (specs.view self.now).rest }
+    {
+        self.rest.len()
+    }
+
+    /// True if everything read so far was good.
+    pub fn good(&self) -> bool
+        ensures { result ≡ not (specs.view self.now).bad }
+    {
+        !self.bad
+    }
+
     /// True if everything read was good and nothing is left over.
-    pub fn ok(&self) -> bool {
-        !self.bad && self.pos == self.data.len()
+    pub fn ok(&self) -> bool
+        ensures whole { result ≡ true ↔ specs.Whole (specs.view self.now) }
+    {
+        self.good() && self.left() == 0
     }
 }
 
@@ -126,14 +235,18 @@ impl Bytes {
         }
     }
 
-    pub fn save(&self, out: &mut Vec<u8>) {
+    pub fn save(&self, out: &mut Vec<u8>)
+        ensures bytes { out.new ≡ out.old ++ self.now.«data» }
+    {
         out.extend_from_slice(&self.data);
     }
 
-    pub fn load(&mut self, from: &mut Reader) {
-        for i in 0..self.data.len() {
-            let value = from.u8();
-            self.set(i, value);
+    pub fn load(&mut self, from: &mut Reader)
+        ensures reads {
+            (self.new.«data», specs.view from.new)
+                ≡ specs.decode_bytes self.old.«data» (specs.view from.old)
         }
+    {
+        from.bytes(&mut self.data);
     }
 }
