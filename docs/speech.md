@@ -32,5 +32,5 @@ to the podcast. That is a forced start. It does not show that the game can be br
 ## How well it speaks
 
 Nobody has scored it by ear. As a rough measure, an old recogniser for human speech (pocketsphinx, with its
-general language model) gets about four words in ten, some sentences whole. That number served to compare
+general language model) gets three to four words in ten, a few sentences whole. That number served to compare
 settings of the tables with each other and says little else.
