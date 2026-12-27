@@ -55,26 +55,26 @@ view r = record { bad = r.bad; rest = r.rest.now }
 abbrev pub Whole : Source → Type 0
 Whole s = (s.bad ≡ false) × (s.rest ≡ [])
 
-abbrev pub decode_u8 : Source → ℕ × Source
+unfoldable pub decode_u8 : Source → ℕ × Source
 decode_u8 s = elim s.rest [
     [] ↦ (0, record { bad = true; rest = [] })
   | v ∷ rest ↦ (v, record { bad = s.bad; rest = rest })
   ]
 
 -- One value after another.
-abbrev pub and_then : {A B : Type 0} → (A × Source) → (A → Source → B) → B
+unfoldable pub and_then : {A B : Type 0} → (A × Source) → (A → Source → B) → B
 and_then step next = next step.0 step.1
 
-abbrev pub decode_u16 : Source → ℕ × Source
+unfoldable pub decode_u16 : Source → ℕ × Source
 decode_u16 s =
   and_then (decode_u8 s) λ a s.
   and_then (decode_u8 s) λ b s.
   (of_little_endian [ a, b ], s)
 
-abbrev pub decode_i16 : Source → ℤ × Source
+unfoldable pub decode_i16 : Source → ℤ × Source
 decode_i16 s = and_then (decode_u16 s) λ v s. (signed 16 v, s)
 
-abbrev pub decode_u32 : Source → ℕ × Source
+unfoldable pub decode_u32 : Source → ℕ × Source
 decode_u32 s =
   and_then (decode_u8 s) λ a s.
   and_then (decode_u8 s) λ b s.
@@ -82,7 +82,7 @@ decode_u32 s =
   and_then (decode_u8 s) λ d s.
   (of_little_endian [ a, b, c, d ], s)
 
-abbrev pub decode_u64 : Source → ℕ × Source
+unfoldable pub decode_u64 : Source → ℕ × Source
 decode_u64 s =
   and_then (decode_u8 s) λ a s.
   and_then (decode_u8 s) λ b s.
@@ -95,24 +95,24 @@ decode_u64 s =
   (of_little_endian [ a, b, c, d, e, f, g, h ], s)
 
 -- A value that has to be less than `limit`: any other reads as 0 and is remembered as a fault.
-abbrev pub bounded : ℕ → ℕ × Source → ℕ × Source
+unfoldable pub bounded : ℕ → ℕ × Source → ℕ × Source
 bounded limit step =
   cond (ltb step.0 limit) step (0, record { bad = true; rest = step.1.rest })
 
-abbrev pub decode_below : ℕ → Source → ℕ × Source
+unfoldable pub decode_below : ℕ → Source → ℕ × Source
 decode_below limit s = bounded limit (decode_u8 s)
 
-abbrev pub decode_below_u16 : ℕ → Source → ℕ × Source
+unfoldable pub decode_below_u16 : ℕ → Source → ℕ × Source
 decode_below_u16 limit s = bounded limit (decode_u16 s)
 
-abbrev pub decode_below_u32 : ℕ → Source → ℕ × Source
+unfoldable pub decode_below_u32 : ℕ → Source → ℕ × Source
 decode_below_u32 limit s = bounded limit (decode_u32 s)
 
-abbrev pub decode_bool : Source → Bool × Source
+unfoldable pub decode_bool : Source → Bool × Source
 decode_bool s = and_then (decode_below 2 s) λ v s. (eqb v 1, s)
 
 -- As many bytes as `old` has. If there are fewer, all that are left are lost and `old` stays.
-abbrev pub decode_bytes : List ℕ → Source → List ℕ × Source
+unfoldable pub decode_bytes : List ℕ → Source → List ℕ × Source
 decode_bytes old s =
   cond (leb (length old) (length s.rest))
     (take (length old) s.rest, record { bad = s.bad; rest = drop (length old) s.rest })

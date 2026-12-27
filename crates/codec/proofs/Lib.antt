@@ -2,3 +2,61 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Rattle.codec.crate.needs use
+    impl-Reader-a-u8-returns-clause-reads-goal,
+    impl-Reader-a-u16-returns-clause-reads-goal,
+    impl-Reader-a-i16-returns-clause-reads-goal,
+    impl-Reader-a-u32-returns-clause-reads-goal,
+    impl-Reader-a-u64-returns-clause-reads-goal,
+    impl-Reader-a-bool-returns-clause-reads-goal,
+    impl-Reader-a-below-returns-clause-reads-goal,
+    impl-Reader-a-below_u16-returns-clause-reads-goal,
+    impl-Reader-a-below_u32-returns-clause-reads-goal,
+    impl-Reader-a-bytes-returns-clause-reads-goal
+from Rattle.codec.specs use
+    and_then, bounded, decode_below, decode_below_u16, decode_below_u32, decode_bool, decode_bytes,
+    decode_i16, decode_u16, decode_u32, decode_u64, decode_u8
+
+-- Each reader computes its decoder. The decoders are shut, so that a proof about a whole chip
+-- does not compute with them; here, one at a time, they are opened.
+
+pub impl-Reader-a-u8-returns-clause-reads {𝓁} : impl-Reader-a-u8-returns-clause-reads-goal {𝓁}
+unfolding decode_u8
+impl-Reader-a-u8-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-u16-returns-clause-reads {𝓁} : impl-Reader-a-u16-returns-clause-reads-goal {𝓁}
+unfolding decode_u16 and_then
+impl-Reader-a-u16-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-i16-returns-clause-reads {𝓁} : impl-Reader-a-i16-returns-clause-reads-goal {𝓁}
+unfolding decode_i16 decode_u16 and_then
+impl-Reader-a-i16-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-u32-returns-clause-reads {𝓁} : impl-Reader-a-u32-returns-clause-reads-goal {𝓁}
+unfolding decode_u32 and_then
+impl-Reader-a-u32-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-u64-returns-clause-reads {𝓁} : impl-Reader-a-u64-returns-clause-reads-goal {𝓁}
+unfolding decode_u64 and_then
+impl-Reader-a-u64-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-bool-returns-clause-reads {𝓁} : impl-Reader-a-bool-returns-clause-reads-goal {𝓁}
+unfolding decode_bool and_then
+impl-Reader-a-bool-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-below-returns-clause-reads {𝓁} : impl-Reader-a-below-returns-clause-reads-goal {𝓁}
+unfolding decode_below bounded
+impl-Reader-a-below-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-below_u16-returns-clause-reads {𝓁} : impl-Reader-a-below_u16-returns-clause-reads-goal {𝓁}
+unfolding decode_below_u16 bounded
+impl-Reader-a-below_u16-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-below_u32-returns-clause-reads {𝓁} : impl-Reader-a-below_u32-returns-clause-reads-goal {𝓁}
+unfolding decode_below_u32 bounded
+impl-Reader-a-below_u32-returns-clause-reads known = grind default_tactic
+
+pub impl-Reader-a-bytes-returns-clause-reads {𝓁} : impl-Reader-a-bytes-returns-clause-reads-goal {𝓁}
+unfolding decode_bytes
+impl-Reader-a-bytes-returns-clause-reads known = grind default_tactic

@@ -29,47 +29,84 @@ of_little_endian-little_endian (suc count) n h =
   grind only (ih)
 
 pub u8-again : (v : ℕ) (rest : List ℕ) → decode_u8 (good (encode_u8 v ++ rest)) ≡ (v, good rest)
+unfolding decode_u8
 u8-again _ _ = refl
 
 pub bool-again : (b : Bool) (rest : List ℕ) → decode_bool (good (encode_bool b ++ rest)) ≡ (b, good rest)
+unfolding decode_bool and_then decode_below bounded decode_u8
 bool-again false _ = refl
 bool-again true _ = refl
 
 pub u16-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 16 →
   decode_u16 (good (encode_u16 v ++ rest)) ≡ (v, good rest)
+unfolding decode_u16 and_then decode_u8
 u16-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 2 v (omega h))
 
 pub u32-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 32 →
   decode_u32 (good (encode_u32 v ++ rest)) ≡ (v, good rest)
+unfolding decode_u32 and_then decode_u8
 u32-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 4 v (omega h))
 
 pub u64-again : (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 →
   decode_u64 (good (encode_u64 v ++ rest)) ≡ (v, good rest)
+unfolding decode_u64 and_then decode_u8
 u64-again v rest h = ap (λ n. (n, good rest)) (of_little_endian-little_endian 8 v (omega h))
 
 pub bounded-same : (limit v : ℕ) (rest : List ℕ) → v < limit →
   bounded limit (v, good rest) ≡ (v, good rest)
+unfolding bounded
 bounded-same limit v rest h = grind only (h)
 
 pub below-again : (limit v : ℕ) (rest : List ℕ) → v < limit →
   decode_below limit (good (encode_u8 v ++ rest)) ≡ (v, good rest)
+unfolding decode_below decode_u8
 below-again limit v rest h = bounded-same limit v rest h
 
 pub below_u16-again : (limit v : ℕ) (rest : List ℕ) → v < limit → limit ≤ 2 ^ 16 →
   decode_below_u16 limit (good (encode_u16 v ++ rest)) ≡ (v, good rest)
+unfolding decode_below_u16
 below_u16-again limit v rest h small =
   ap (bounded limit) (u16-again v rest (omega (h, small))) ∙ bounded-same limit v rest h
 
 pub below_u32-again : (limit v : ℕ) (rest : List ℕ) → v < limit → limit ≤ 2 ^ 32 →
   decode_below_u32 limit (good (encode_u32 v ++ rest)) ≡ (v, good rest)
+unfolding decode_below_u32
 below_u32-again limit v rest h small =
   ap (bounded limit) (u32-again v rest (omega (h, small))) ∙ bounded-same limit v rest h
 
 pub bytes-again : (old v rest : List ℕ) → length old ≡ length v →
   decode_bytes old (good (v ++ rest)) ≡ (v, good rest)
+unfolding decode_bytes
 bytes-again old v rest same = grind (same, length-append v rest, drop_left v rest, take-append_of_le (length v) v rest, take-length v)
 
 -- The step that a proof about a whole chip repeats.
 pub and_then-is : {A B : Type 0} (step : A × Source) (a : A) (s : Source) (next : A → Source → B) →
   step ≡ (a, s) → and_then step next ≡ next a s
+unfolding and_then
 and_then-is _ _ _ next is = ap (λ p. and_then p next) is
+
+pub bind-u8 : {B : Type 0} (next : ℕ → Source → B) (v : ℕ) (rest : List ℕ) →
+  and_then (decode_u8 (good (encode_u8 v ++ rest))) next ≡ next v (good rest)
+unfolding and_then decode_u8
+bind-u8 _ _ _ = refl
+
+pub bind-bool : {B : Type 0} (next : Bool → Source → B) (b : Bool) (rest : List ℕ) →
+  and_then (decode_bool (good (encode_bool b ++ rest))) next ≡ next b (good rest)
+bind-bool next b rest = and_then-is _ b (good rest) next (bool-again b rest)
+
+pub bind-u16 : {B : Type 0} (next : ℕ → Source → B) (v : ℕ) (rest : List ℕ) → v < 2 ^ 16 →
+  and_then (decode_u16 (good (encode_u16 v ++ rest))) next ≡ next v (good rest)
+bind-u16 next v rest h = and_then-is _ v (good rest) next (u16-again v rest h)
+
+pub bind-u32 : {B : Type 0} (next : ℕ → Source → B) (v : ℕ) (rest : List ℕ) → v < 2 ^ 32 →
+  and_then (decode_u32 (good (encode_u32 v ++ rest))) next ≡ next v (good rest)
+bind-u32 next v rest h = and_then-is _ v (good rest) next (u32-again v rest h)
+
+pub bind-below : {B : Type 0} (limit : ℕ) (next : ℕ → Source → B) (v : ℕ) (rest : List ℕ) → v < limit →
+  and_then (decode_below limit (good (encode_u8 v ++ rest))) next ≡ next v (good rest)
+bind-below limit next v rest h = and_then-is _ v (good rest) next (below-again limit v rest h)
+
+pub and_then-pair : {A B : Type 0} (a : A) (s : Source) (next : A → Source → B) →
+  and_then (a, s) next ≡ next a s
+unfolding and_then
+and_then-pair _ _ _ = refl
