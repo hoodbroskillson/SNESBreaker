@@ -1,0 +1,282 @@
+//! The 65C816 core inside the 5A22 (S-CPU), one bus cycle at a time.
+//!
+//! The CPU never sees memory. Each cycle it names one access with `pins`, the console performs it,
+//! and `clock` finishes the cycle with the byte that was on the data bus. An instruction is a
+//! program of small bus steps (`decode::PROGRAM`), so no instruction ever runs "at once".
+//!
+//! References:
+//! - WDC W65C816S datasheet, table 5-7 (what the bus does in every cycle)
+//! - https://snes.nesdev.org/wiki/65C816
+//! - https://snes.nesdev.org/wiki/CPU_vectors
+//! - https://github.com/SingleStepTests/65816 (pins every opcode: tests/test_cpu.py)
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+mod address;
+mod alu;
+pub mod decode;
+mod execute;
+mod sequence;
+pub mod state;
+
+pub const FLAG_C: u8 = 0x01;
+pub const FLAG_Z: u8 = 0x02;
+pub const FLAG_I: u8 = 0x04;
+pub const FLAG_D: u8 = 0x08;
+/// Index registers are 8 bits wide. In emulation mode this bit is B on the stack.
+pub const FLAG_X: u8 = 0x10;
+/// The accumulator and memory are 8 bits wide.
+pub const FLAG_M: u8 = 0x20;
+pub const FLAG_V: u8 = 0x40;
+pub const FLAG_N: u8 = 0x80;
+
+/// What the CPU drives during a cycle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pins {
+    /// 24 bits: bank and address.
+    pub addr: u32,
+    /// The byte written. Meaningless on a read.
+    pub data: u8,
+    pub write: bool,
+    /// VDA or VPA: the address is valid. Without it the cycle is internal, nothing on the bus
+    /// responds, and the 5A22 gives it 6 master clocks.
+    pub valid: bool,
+    /// VPA alone, or VPA with VDA on an opcode fetch: the access is to the program.
+    pub program: bool,
+}
+
+/// The input lines, as sampled at the end of a cycle. `true` means asserted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lines {
+    pub nmi: bool,
+    pub irq: bool,
+    pub reset: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// About to fetch an opcode.
+    Fetch,
+    /// Inside an instruction, or inside an interrupt's sequence.
+    Exec,
+}
+
+/// Which vector a sequence of `OP_HWI` takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hardware {
+    Reset,
+    Nmi,
+    Irq,
+}
+
+/// Every register and internal latch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cpu {
+    /// B:A. An 8-bit operation leaves the high byte alone.
+    pub a: u16,
+    pub x: u16,
+    pub y: u16,
+    pub s: u16,
+    pub d: u16,
+    pub dbr: u8,
+    pub pbr: u8,
+    pub pc: u16,
+    /// In emulation mode bits 4 and 5 are always set.
+    pub p: u8,
+    pub e: bool,
+
+    phase: Phase,
+    mode: u8,
+    op: u8,
+    step: u8,
+    /// The operand's bytes, little endian.
+    opr: u32,
+    /// A pointer read from memory, little endian.
+    ptr: u32,
+    /// The value read, or modified and about to be written back.
+    dat: u16,
+    /// The last address driven: internal cycles keep it.
+    held: u32,
+
+    hw: Hardware,
+    nmi_prev: bool,
+    nmi_pending: bool,
+    irq_line: bool,
+    /// An interrupt was due before the cycle now running. Instructions look at this in their last
+    /// cycle, so what the last cycle itself changes, such as CLI's I flag, comes too late.
+    due: bool,
+}
+
+impl Cpu {
+    /// The CPU as power is applied, about to run its reset sequence. `a`, `x` and `y` are whatever
+    /// the chip woke up with: a parameter, since real ones differ.
+    pub fn power_on(a: u16, x: u16, y: u16) -> Cpu {
+        Cpu {
+            a,
+            x: x & 0xFF,
+            y: y & 0xFF,
+            s: 0x01FF,
+            d: 0,
+            dbr: 0,
+            pbr: 0,
+            pc: 0,
+            p: FLAG_M | FLAG_X | FLAG_I,
+            e: true,
+            phase: Phase::Exec,
+            mode: decode::MODE_HWI,
+            op: decode::OP_HWI,
+            step: 0,
+            opr: 0,
+            ptr: 0,
+            dat: 0,
+            held: 0,
+            hw: Hardware::Reset,
+            nmi_prev: false,
+            nmi_pending: false,
+            irq_line: false,
+            due: false,
+        }
+    }
+
+    /// True when the next cycle fetches an opcode.
+    pub fn sync(&self) -> bool {
+        match self.phase {
+            Phase::Fetch => true,
+            Phase::Exec => false,
+        }
+    }
+
+    /// True while WAI or STP holds the processor.
+    pub fn waiting(&self) -> bool {
+        let micro = self.micro();
+        !self.sync() && (micro == decode::U_WT || micro == decode::U_HLT)
+    }
+
+    /// Where the program is: bank and address of the next program byte.
+    pub fn program_address(&self) -> u32 {
+        address::bank(self.pbr, self.pc)
+    }
+
+    /// Starts a new instruction at the current registers. For tests.
+    pub fn restart(&mut self) {
+        self.phase = Phase::Fetch;
+        self.step = 0;
+        self.due = false;
+        self.nmi_pending = false;
+        self.normalize();
+    }
+
+    /// The access of the current cycle, a pure function of the state.
+    pub fn pins(&self) -> Pins {
+        match self.phase {
+            Phase::Fetch => Pins {
+                addr: self.program_address(),
+                data: 0,
+                write: false,
+                valid: true,
+                program: true,
+            },
+            Phase::Exec => sequence::pins(self),
+        }
+    }
+
+    /// Finishes the current cycle. `data` is the byte on the data bus.
+    pub fn clock(&mut self, data: u8, lines: Lines) {
+        let due = self.due;
+        self.held = self.pins().addr;
+        match self.phase {
+            Phase::Fetch => self.decode(data),
+            Phase::Exec => sequence::step(self, data),
+        }
+        if self.sync() && due {
+            self.interrupt();
+        }
+        self.sample(lines);
+        if lines.reset {
+            self.reset();
+        }
+    }
+
+    fn micro(&self) -> u8 {
+        decode::PROGRAM[((self.mode & 0x3F) as usize) * 16 + ((self.step & 0x0F) as usize)]
+    }
+
+    fn decode(&mut self, opcode: u8) {
+        self.pc = self.pc.wrapping_add(1);
+        self.op = decode::OPCODE_OP[opcode as usize];
+        self.mode = decode::OPCODE_MODE[opcode as usize];
+        self.step = 0;
+        self.opr = 0;
+        self.ptr = 0;
+        self.dat = 0;
+        self.phase = Phase::Exec;
+    }
+
+    /// Notes the lines as this cycle ends, for the next cycle to act on.
+    /// NMI is an edge; IRQ is a level that the I flag masks.
+    fn sample(&mut self, lines: Lines) {
+        if lines.nmi && !self.nmi_prev {
+            self.nmi_pending = true;
+        }
+        self.nmi_prev = lines.nmi;
+        self.irq_line = lines.irq;
+        self.due = self.nmi_pending || (lines.irq && (self.p & FLAG_I) == 0);
+    }
+
+    /// Takes a pending interrupt in place of the next opcode fetch.
+    fn interrupt(&mut self) {
+        if self.nmi_pending {
+            self.nmi_pending = false;
+            self.hw = Hardware::Nmi;
+        } else {
+            self.hw = Hardware::Irq;
+        }
+        self.enter_hardware();
+    }
+
+    fn enter_hardware(&mut self) {
+        self.mode = decode::MODE_HWI;
+        self.op = decode::OP_HWI;
+        self.step = 0;
+        self.phase = Phase::Exec;
+    }
+
+    /// The registers that RESET forces. A, X, Y keep their low bytes.
+    fn reset(&mut self) {
+        self.e = true;
+        self.p = (self.p | FLAG_M | FLAG_X | FLAG_I) & !FLAG_D;
+        self.d = 0;
+        self.dbr = 0;
+        self.pbr = 0;
+        self.normalize();
+        self.hw = Hardware::Reset;
+        self.due = false;
+        self.nmi_pending = false;
+        self.enter_hardware();
+    }
+
+    /// What the mode bits force on the registers: 8-bit index registers have no high byte, and
+    /// emulation mode has an 8-bit A and index registers and its stack in page 1.
+    fn normalize(&mut self) {
+        if self.e {
+            self.p = self.p | FLAG_M | FLAG_X;
+            self.s = 0x0100 | (self.s & 0xFF);
+        }
+        if (self.p & FLAG_X) != 0 {
+            self.x = self.x & 0xFF;
+            self.y = self.y & 0xFF;
+        }
+    }
+
+    /// True if the operation's data is 16 bits wide.
+    fn wide(&self) -> bool {
+        if self.op < decode::END_M {
+            (self.p & FLAG_M) == 0
+        } else if self.op < decode::END_X {
+            (self.p & FLAG_X) == 0
+        } else {
+            self.op < decode::END_W
+        }
+    }
+}

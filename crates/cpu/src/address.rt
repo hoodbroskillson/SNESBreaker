@@ -1,0 +1,110 @@
+//! Effective addresses, as pure functions of the latched operand and pointer.
+//!
+//! Three kinds of wrapping meet here. Direct page and stack accesses stay in bank 0. Accesses
+//! through the data bank carry into the next bank. And in emulation mode with DL = 0 the old 6502
+//! modes wrap inside the direct page, while the modes that the 65C816 added do not.
+#![dialect(Rust)]
+
+use crate::Cpu;
+use crate::decode::*;
+
+pub fn bank(bank: u8, addr: u16) -> u32 {
+    ((bank as u32) << 16) | (addr as u32)
+}
+
+fn dl_zero(cpu: &Cpu) -> bool {
+    (cpu.d & 0xFF) == 0
+}
+
+/// `index` past the direct page's operand, wrapping in the page where a 6502 would.
+fn direct(cpu: &Cpu, index: u16) -> u32 {
+    let offset = ((cpu.opr & 0xFF) as u16).wrapping_add(index);
+    if cpu.e && dl_zero(cpu) {
+        (cpu.d | (offset & 0xFF)) as u32
+    } else {
+        cpu.d.wrapping_add(offset) as u32
+    }
+}
+
+/// The same without the page wrap, as in the modes that a 6502 lacks.
+fn direct_new(cpu: &Cpu, index: u16) -> u32 {
+    cpu.d.wrapping_add((cpu.opr & 0xFF) as u16).wrapping_add(index) as u32
+}
+
+fn stack(cpu: &Cpu, index: u16) -> u32 {
+    cpu.s.wrapping_add((cpu.opr & 0xFF) as u16).wrapping_add(index) as u32
+}
+
+fn data_bank(cpu: &Cpu, base: u32, index: u16) -> u32 {
+    bank(cpu.dbr, (base & 0xFFFF) as u16)
+        .wrapping_add(index as u32) & 0xFF_FFFF
+}
+
+/// Byte `n` of the pointer that an indirect mode reads.
+pub fn pointer(cpu: &Cpu, n: u16) -> u32 {
+    match cpu.mode {
+        MODE_IZX | MODE_IXW => indexed_pointer(cpu, n),
+        MODE_IDL | MODE_ILW | MODE_ILY | MODE_LYW | MODE_PEI => direct_new(cpu, n),
+        MODE_SR | MODE_ISY | MODE_SYW => stack(cpu, n),
+        MODE_JIN | MODE_JIL => ((cpu.opr & 0xFFFF) as u16).wrapping_add(n) as u32,
+        MODE_JIX | MODE_JSI => {
+            let at = ((cpu.opr & 0xFFFF) as u16).wrapping_add(cpu.x);
+            bank(cpu.pbr, at.wrapping_add(n))
+        }
+        _ => direct(cpu, n),
+    }
+}
+
+/// (d,X): in emulation mode the pointer's second byte wraps in its page even if DL is not zero.
+/// The two sources disagree: gilyon's snes-tests README reports this wrap from tests on consoles,
+/// and SingleStepTests/65816 has none. This follows the console report, so those traces fail.
+fn indexed_pointer(cpu: &Cpu, n: u16) -> u32 {
+    if cpu.e && !dl_zero(cpu) {
+        let at = direct_new(cpu, cpu.x) as u16;
+        ((at & 0xFF00) | (at.wrapping_add(n) & 0xFF)) as u32
+    } else {
+        direct(cpu, cpu.x.wrapping_add(n))
+    }
+}
+
+/// Byte `n` (0 or 1) of the operand in memory.
+pub fn operand(cpu: &Cpu, n: u16) -> u32 {
+    match cpu.mode {
+        MODE_DP | MODE_DPW | MODE_DPM => direct(cpu, n),
+        MODE_DPX | MODE_DXW | MODE_DXM => direct(cpu, cpu.x.wrapping_add(n)),
+        MODE_DPY | MODE_DYW => direct(cpu, cpu.y.wrapping_add(n)),
+        MODE_SR | MODE_SRW => stack(cpu, n),
+        MODE_ABS | MODE_ABW | MODE_ABM => data_bank(cpu, cpu.opr, n),
+        MODE_ABX | MODE_AXW | MODE_AXM => carry(data_bank(cpu, cpu.opr, cpu.x), n),
+        MODE_ABY | MODE_AYW => carry(data_bank(cpu, cpu.opr, cpu.y), n),
+        MODE_LNG | MODE_LNW => carry(cpu.opr, n),
+        MODE_LNX | MODE_LXW => carry(carry(cpu.opr, cpu.x), n),
+        MODE_IZX | MODE_IXW | MODE_IZP | MODE_IPW => data_bank(cpu, cpu.ptr, n),
+        MODE_IZY | MODE_IYW | MODE_ISY | MODE_SYW => {
+            carry(data_bank(cpu, cpu.ptr, cpu.y), n)
+        }
+        MODE_ILY | MODE_LYW => carry(carry(cpu.ptr, cpu.y), n),
+        _ => carry(cpu.ptr, n),
+    }
+}
+
+fn carry(addr: u32, n: u16) -> u32 {
+    addr.wrapping_add(n as u32) & 0xFF_FFFF
+}
+
+/// True if indexing leaves the page of the base address, or the index registers are 16 bits wide.
+pub fn index_costs(cpu: &Cpu) -> bool {
+    let (base, index) = match cpu.mode {
+        MODE_ABX => (cpu.opr, cpu.x),
+        MODE_ABY => (cpu.opr, cpu.y),
+        _ => (cpu.ptr, cpu.y),
+    };
+    (cpu.p & crate::FLAG_X) == 0 || (base & 0xFF) + ((index & 0xFF) as u32) > 0xFF
+}
+
+/// Where a relative branch goes.
+pub fn branch_target(cpu: &Cpu) -> u16 {
+    let offset = (cpu.opr & 0xFF) as u16;
+    let wide = if offset >= 0x80 { offset | 0xFF00 } else { offset };
+    cpu.pc.wrapping_add(wide)
+}

@@ -1,0 +1,8 @@
+build/
+roms/
+work/
+*.sfc
+*.smc
+*.spc
+__pycache__/
+bazel-*

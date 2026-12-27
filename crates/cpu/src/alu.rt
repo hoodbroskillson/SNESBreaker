@@ -1,0 +1,165 @@
+//! Arithmetic, on 8 or 16 bits. `wide` picks the width everywhere.
+#![dialect(Rust)]
+
+use crate::decode::*;
+use crate::{Cpu, FLAG_C, FLAG_D, FLAG_N, FLAG_V, FLAG_Z};
+
+pub fn mask(wide: bool) -> u16 {
+    if wide { 0xFFFF } else { 0x00FF }
+}
+
+pub fn sign(wide: bool) -> u16 {
+    if wide { 0x8000 } else { 0x0080 }
+}
+
+pub fn set_flag(p: u8, flag: u8, on: bool) -> u8 {
+    if on { p | flag } else { p & !flag }
+}
+
+pub fn set_nz(cpu: &mut Cpu, value: u16, wide: bool) {
+    let p = set_flag(cpu.p, FLAG_Z, (value & mask(wide)) == 0);
+    cpu.p = set_flag(p, FLAG_N, (value & sign(wide)) != 0);
+}
+
+/// `new` in the low byte or the whole of a 16-bit register.
+pub fn merge(old: u16, new: u16, wide: bool) -> u16 {
+    if wide { new } else { (old & 0xFF00) | (new & 0x00FF) }
+}
+
+/// Reads the memory operand `cpu.dat` into the operation.
+pub fn read_op(cpu: &mut Cpu, op: u8, wide: bool) {
+    let value = cpu.dat & mask(wide);
+    match op {
+        OP_ORA => load_a(cpu, cpu.a | value, wide),
+        OP_AND => load_a(cpu, cpu.a & value, wide),
+        OP_EOR => load_a(cpu, cpu.a ^ value, wide),
+        OP_LDA => load_a(cpu, value, wide),
+        OP_ADC => add(cpu, value, false, wide),
+        OP_SBC => add(cpu, value ^ mask(wide), true, wide),
+        OP_CMP => compare(cpu, cpu.a, value, wide),
+        OP_CPX => compare(cpu, cpu.x, value, wide),
+        OP_CPY => compare(cpu, cpu.y, value, wide),
+        OP_LDX => {
+            cpu.x = value;
+            set_nz(cpu, value, wide);
+        }
+        OP_LDY => {
+            cpu.y = value;
+            set_nz(cpu, value, wide);
+        }
+        OP_BIT => {
+            bit_z(cpu, value, wide);
+            let p = set_flag(cpu.p, FLAG_N, (value & sign(wide)) != 0);
+            cpu.p = set_flag(p, FLAG_V, (value & (sign(wide) >> 1)) != 0);
+        }
+        OP_BIM => bit_z(cpu, value, wide),
+        _ => {}
+    }
+}
+
+fn bit_z(cpu: &mut Cpu, value: u16, wide: bool) {
+    cpu.p = set_flag(cpu.p, FLAG_Z, (cpu.a & value & mask(wide)) == 0);
+}
+
+pub fn load_a(cpu: &mut Cpu, value: u16, wide: bool) {
+    cpu.a = merge(cpu.a, value, wide);
+    set_nz(cpu, value, wide);
+}
+
+fn compare(cpu: &mut Cpu, register: u16, value: u16, wide: bool) {
+    let left = register & mask(wide);
+    cpu.p = set_flag(cpu.p, FLAG_C, left >= value);
+    set_nz(cpu, left.wrapping_sub(value), wide);
+}
+
+/// ADC, and SBC with its operand complemented by the caller.
+fn add(cpu: &mut Cpu, value: u16, subtract: bool, wide: bool) {
+    let left = (cpu.a & mask(wide)) as u32;
+    let right = value as u32;
+    let carry = (cpu.p & FLAG_C) as u32;
+    let limit = mask(wide) as u32;
+    let decimal = (cpu.p & FLAG_D) != 0;
+    // V comes from the sum before the top digit is adjusted.
+    let raw = if decimal { digits(left, right, carry, subtract, wide) } else { left + right + carry };
+    let overflow = !(left ^ right) & (left ^ raw) & (sign(wide) as u32);
+    let sum = if decimal { top_digit(raw, subtract, wide) } else { raw };
+    let p = set_flag(cpu.p, FLAG_V, overflow != 0);
+    cpu.p = set_flag(p, FLAG_C, sum > limit && sum < 0x8000_0000);
+    load_a(cpu, (sum & limit) as u16, wide);
+}
+
+/// The decimal sum with every digit adjusted but the top one.
+fn digits(left: u32, right: u32, carry_in: u32, subtract: bool, wide: bool) -> u32 {
+    let mut sum = (left & 0xF).wrapping_add(right & 0xF).wrapping_add(carry_in);
+    sum = adjust(sum, 0, subtract);
+    sum = next_digit(sum, left, right, 4);
+    if wide {
+        sum = adjust(sum, 4, subtract);
+        sum = next_digit(sum, left, right, 8);
+        sum = adjust(sum, 8, subtract);
+        sum = next_digit(sum, left, right, 12);
+    }
+    sum
+}
+
+/// Adds the digit at bit `at` to an adjusted sum of the digits below it.
+fn next_digit(below: u32, left: u32, right: u32, at: u32) -> u32 {
+    let unit = 1u32.wrapping_shl(at);
+    let digit = unit.wrapping_mul(0xF);
+    let carry = if below >= unit && below < 0x8000_0000 { unit } else { 0 };
+    (left & digit)
+        .wrapping_add(right & digit)
+        .wrapping_add(carry)
+        .wrapping_add(below & unit.wrapping_sub(1))
+}
+
+fn adjust(sum: u32, at: u32, subtract: bool) -> u32 {
+    let unit = 1u32.wrapping_shl(at);
+    if subtract {
+        if sum < unit.wrapping_mul(16) { sum.wrapping_sub(unit.wrapping_mul(6)) } else { sum }
+    } else if sum >= unit.wrapping_mul(10) {
+        sum.wrapping_add(unit.wrapping_mul(6))
+    } else {
+        sum
+    }
+}
+
+fn top_digit(sum: u32, subtract: bool, wide: bool) -> u32 {
+    adjust(sum, if wide { 12 } else { 4 }, subtract)
+}
+
+/// The operations that change a value in place, in memory or in A.
+pub fn modify(cpu: &mut Cpu, op: u8, input: u16, wide: bool) -> u16 {
+    let value = input & mask(wide);
+    let carry = (cpu.p & FLAG_C) as u16;
+    match op {
+        OP_ASL => shifted(cpu, value << 1, (value & sign(wide)) != 0, wide),
+        OP_ROL => shifted(cpu, (value << 1) | carry, (value & sign(wide)) != 0, wide),
+        OP_LSR => shifted(cpu, value >> 1, (value & 1) != 0, wide),
+        OP_ROR => {
+            let top = if carry != 0 { sign(wide) } else { 0 };
+            shifted(cpu, (value >> 1) | top, (value & 1) != 0, wide)
+        }
+        OP_INC => counted(cpu, value.wrapping_add(1), wide),
+        OP_DEC => counted(cpu, value.wrapping_sub(1), wide),
+        OP_TSB => {
+            bit_z(cpu, value, wide);
+            value | (cpu.a & mask(wide))
+        }
+        OP_TRB => {
+            bit_z(cpu, value, wide);
+            value & !cpu.a
+        }
+        _ => value,
+    }
+}
+
+fn shifted(cpu: &mut Cpu, value: u16, carry: bool, wide: bool) -> u16 {
+    cpu.p = set_flag(cpu.p, FLAG_C, carry);
+    counted(cpu, value, wide)
+}
+
+fn counted(cpu: &mut Cpu, value: u16, wide: bool) -> u16 {
+    set_nz(cpu, value, wide);
+    value & mask(wide)
+}

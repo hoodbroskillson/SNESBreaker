@@ -1,0 +1,186 @@
+//! The bus steps: what each one drives, and what it does with the byte that comes back.
+#![dialect(Rust)]
+
+use crate::address;
+use crate::decode::*;
+use crate::execute;
+use crate::{Cpu, Hardware, Pins};
+
+fn read(addr: u32) -> Pins {
+    Pins { addr, data: 0, write: false, valid: true, program: false }
+}
+
+fn write(addr: u32, data: u8) -> Pins {
+    Pins { addr, data, write: true, valid: true, program: false }
+}
+
+fn low(value: u16) -> u8 {
+    (value & 0xFF) as u8
+}
+
+fn high(value: u16) -> u8 {
+    (value >> 8) as u8
+}
+
+pub fn pins(cpu: &Cpu) -> Pins {
+    match cpu.micro() {
+        U_OPL | U_OPH | U_OPB | U_OPW => Pins {
+            addr: cpu.program_address(),
+            data: 0,
+            write: false,
+            valid: true,
+            program: true,
+        },
+        U_PL => read(address::pointer(cpu, 0)),
+        U_PH => read(address::pointer(cpu, 1)),
+        U_PB => read(address::pointer(cpu, 2)),
+        U_RL => read(address::operand(cpu, 0)),
+        U_RH => read(address::operand(cpu, 1)),
+        U_WL => write(address::operand(cpu, 0), low(execute::stored(cpu))),
+        U_WH => write(address::operand(cpu, 1), high(execute::stored(cpu))),
+        U_BL => write(address::operand(cpu, 0), low(cpu.dat)),
+        U_BH => write(address::operand(cpu, 1), high(cpu.dat)),
+        U_MR => read(address::bank(high(cpu.opr as u16), cpu.x)),
+        U_MW => write(address::bank(low(cpu.opr as u16), cpu.y), low(cpu.dat)),
+        U_VL => read(vector(cpu)),
+        U_VH => read(vector(cpu) | 1),
+        U_LL | U_LH | U_LCL | U_LCH | U_LB | U_LBN | U_LP => read(pull_address(cpu)),
+        U_SH | U_SL | U_SCH | U_SCL | U_SB | U_SBN | U_SP => push_pins(cpu),
+        _ => Pins { addr: cpu.held, data: 0, write: false, valid: false, program: false },
+    }
+}
+
+/// The operations that a 6502 lacks move S as 16 bits even in emulation mode, and S returns to
+/// page 1 when they end. The old ones wrap in page 1.
+fn long_stack(cpu: &Cpu) -> bool {
+    !cpu.e
+        || cpu.op == OP_JSL
+        || cpu.op == OP_JSI
+        || cpu.op == OP_RTL
+        || cpu.op == OP_PLB
+        || (cpu.op >= END_X && cpu.op < END_W)
+}
+
+fn pulled(cpu: &Cpu) -> u16 {
+    if long_stack(cpu) {
+        cpu.s.wrapping_add(1)
+    } else {
+        0x0100 | (cpu.s.wrapping_add(1) & 0xFF)
+    }
+}
+
+fn pushed(cpu: &Cpu) -> u16 {
+    if long_stack(cpu) {
+        cpu.s.wrapping_sub(1)
+    } else {
+        0x0100 | (cpu.s.wrapping_sub(1) & 0xFF)
+    }
+}
+
+fn pull_address(cpu: &Cpu) -> u32 {
+    pulled(cpu) as u32
+}
+
+/// During RESET the pushes are reads.
+fn push_pins(cpu: &Cpu) -> Pins {
+    if cpu.op == OP_HWI && cpu.hw == Hardware::Reset {
+        return read(cpu.s as u32);
+    }
+    let value = match cpu.micro() {
+        U_SH => high(execute::pushed_word(cpu)),
+        U_SL => low(execute::pushed_word(cpu)),
+        U_SCH => high(execute::return_address(cpu)),
+        U_SCL => low(execute::return_address(cpu)),
+        U_SP => execute::pushed_p(cpu),
+        _ => cpu.pbr,
+    };
+    write(cpu.s as u32, value)
+}
+
+/// https://snes.nesdev.org/wiki/CPU_vectors
+fn vector(cpu: &Cpu) -> u32 {
+    if cpu.op == OP_HWI {
+        match cpu.hw {
+            Hardware::Reset => 0xFFFC,
+            Hardware::Nmi => if cpu.e { 0xFFFA } else { 0xFFEA },
+            Hardware::Irq => if cpu.e { 0xFFFE } else { 0xFFEE },
+        }
+    } else if cpu.op == OP_COP {
+        if cpu.e { 0xFFF4 } else { 0xFFE4 }
+    } else if cpu.e {
+        0xFFFE
+    } else {
+        0xFFE6
+    }
+}
+
+/// True if the step at hand is one that this instruction skips.
+fn skipped(cpu: &Cpu) -> bool {
+    match cpu.micro() {
+        U_OPW | U_RH | U_WH | U_BH | U_SH | U_LH => !cpu.wide(),
+        U_IOD => (cpu.d & 0xFF) == 0,
+        U_IOX => !address::index_costs(cpu),
+        U_SBN | U_LBN => cpu.e,
+        U_BT => !execute::branch_taken(cpu),
+        U_BX => {
+            !execute::branch_taken(cpu)
+                || !cpu.e
+                || (address::branch_target(cpu) & 0xFF00) == (cpu.pc & 0xFF00)
+        }
+        _ => false,
+    }
+}
+
+fn put(word: u32, n: u32, data: u8) -> u32 {
+    let shift = (n & 3) * 8;
+    (word & !(0xFFu32 << shift)) | ((data as u32) << shift)
+}
+
+/// Runs the current step, then moves on to the next one that applies.
+pub fn step(cpu: &mut Cpu, data: u8) {
+    let micro = cpu.micro();
+    if (micro == U_WT && !cpu.nmi_pending && !cpu.irq_line) || micro == U_HLT {
+        return;
+    }
+    match micro {
+        U_OPL | U_OPH | U_OPB | U_OPW => operand_byte(cpu, micro, data),
+        U_PL => cpu.ptr = put(cpu.ptr, 0, data),
+        U_PH => cpu.ptr = put(cpu.ptr, 1, data),
+        U_PB => cpu.ptr = put(cpu.ptr, 2, data),
+        U_RL | U_MR => cpu.dat = data as u16,
+        U_RH => cpu.dat = (cpu.dat & 0xFF) | ((data as u16) << 8),
+        U_MIO => execute::modify_memory(cpu),
+        U_VL => cpu.ptr = data as u32,
+        U_VH => cpu.ptr = put(cpu.ptr, 1, data),
+        U_SH | U_SL | U_SCH | U_SCL | U_SB | U_SBN | U_SP => cpu.s = pushed(cpu),
+        U_LL | U_LH | U_LCL | U_LCH | U_LB | U_LBN | U_LP => {
+            cpu.s = pulled(cpu);
+            execute::pulled_byte(cpu, micro, data);
+        }
+        _ => {}
+    }
+    advance(cpu);
+}
+
+fn operand_byte(cpu: &mut Cpu, micro: u8, data: u8) {
+    cpu.pc = cpu.pc.wrapping_add(1);
+    let n = match micro {
+        U_OPL => 0,
+        U_OPB => 2,
+        _ => 1,
+    };
+    cpu.opr = put(cpu.opr, n, data);
+}
+
+fn advance(cpu: &mut Cpu) {
+    // No program has more than two steps in a row that can be skipped.
+    cpu.step = (cpu.step & 7) + 1;
+    for _ in 0..2 {
+        if skipped(cpu) {
+            cpu.step = (cpu.step & 7) + 1;
+        }
+    }
+    if cpu.micro() == U_END {
+        execute::finish(cpu);
+    }
+}

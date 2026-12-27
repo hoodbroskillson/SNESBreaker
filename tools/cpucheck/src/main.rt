@@ -1,0 +1,155 @@
+//! cpucheck: runs the 65C816 alone against recorded bus traces.
+//!
+//! Reads files of cases that tests/traces.py makes from SingleStepTests/65816. A case is, all
+//! little endian: the opcode; the registers before and after (pc, s, p, a, x, y, dbr, d, pbr, e);
+//! and three counted lists: memory before, memory after (address, byte), and bus cycles (address,
+//! byte, flags: 1 write, 2 valid address, 4 byte known, 8 program access).
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use cpu::{Cpu, Lines};
+use std::process::ExitCode;
+
+struct Input {
+    data: Vec<u8>,
+    pos: usize,
+}
+
+impl Input {
+    fn u8(&mut self) -> u8 {
+        let v = self.data[self.pos];
+        self.pos += 1;
+        v
+    }
+    fn u16(&mut self) -> u16 {
+        let low = self.u8() as u16;
+        low | ((self.u8() as u16) << 8)
+    }
+    fn u32(&mut self) -> u32 {
+        let low = self.u16() as u32;
+        low | ((self.u16() as u32) << 16)
+    }
+}
+
+const QUIET: Lines = Lines { nmi: false, irq: false, reset: false };
+
+fn registers(from: &mut Input) -> Cpu {
+    let mut cpu = Cpu::power_on(0, 0, 0);
+    cpu.pc = from.u16();
+    cpu.s = from.u16();
+    cpu.p = from.u8();
+    cpu.a = from.u16();
+    cpu.x = from.u16();
+    cpu.y = from.u16();
+    cpu.dbr = from.u8();
+    cpu.d = from.u16();
+    cpu.pbr = from.u8();
+    cpu.e = from.u8() != 0;
+    cpu.restart();
+    cpu
+}
+
+fn show(c: &Cpu) -> String {
+    format!(
+        "pc={:02X}{:04X} a={:04X} x={:04X} y={:04X} s={:04X} d={:04X} dbr={:02X} p={:02X} e={}",
+        c.pbr, c.pc, c.a, c.x, c.y, c.s, c.d, c.dbr, c.p, c.e
+    )
+}
+
+fn check_cycle(cpu: &mut Cpu, memory: &mut [u8], from: &mut Input, n: u16) -> Option<String> {
+    let addr = from.u32();
+    let byte = from.u8();
+    let flags = from.u8();
+    let pins = cpu.pins();
+    let valid = flags & 2 != 0;
+    if pins.valid != valid || pins.program != (flags & 8 != 0) {
+        return Some(format!("cycle {} valid={} program={}", n, pins.valid, pins.program));
+    }
+    let mut data = byte;
+    if valid {
+        if pins.addr != addr || pins.write != (flags & 1 != 0) {
+            return Some(format!("cycle {} addr={:06X} want={:06X} write={}", n, pins.addr, addr, pins.write));
+        }
+        if pins.write {
+            if pins.data != byte {
+                return Some(format!("cycle {} wrote={:02X} want={:02X}", n, pins.data, byte));
+            }
+            memory[addr as usize] = pins.data;
+        } else {
+            data = memory[addr as usize];
+        }
+    }
+    cpu.clock(data, QUIET);
+    None
+}
+
+fn run_case(from: &mut Input, memory: &mut [u8]) -> Option<String> {
+    let mut cpu = registers(from);
+    let before = cpu;
+    let want = registers(from);
+    let mut touched: Vec<u32> = Vec::new();
+    for _ in 0..from.u16() {
+        let addr = from.u32();
+        memory[addr as usize] = from.u8();
+        touched.push(addr);
+    }
+    let mut after: Vec<(u32, u8)> = Vec::new();
+    for _ in 0..from.u16() {
+        let addr = from.u32();
+        after.push((addr, from.u8()));
+        touched.push(addr);
+    }
+    let cycles = from.u16();
+    let end = from.pos + (cycles as usize) * 6;
+    let mut error = None;
+    for n in 0..cycles {
+        error = check_cycle(&mut cpu, memory, from, n);
+        if error.is_some() {
+            break;
+        }
+    }
+    from.pos = end;
+    if error.is_none() && show(&cpu) != show(&want) {
+        error = Some(String::from("registers"));
+    }
+    if error.is_none() && !cpu.sync() && !cpu.waiting() && cycles < 100 {
+        error = Some(String::from("the instruction outlasts its trace"));
+    }
+    for &(addr, byte) in after.iter() {
+        if error.is_none() && memory[addr as usize] != byte {
+            error = Some(format!("memory {:06X}={:02X} want={:02X}", addr, memory[addr as usize], byte));
+        }
+    }
+    for &addr in touched.iter() {
+        memory[addr as usize] = 0;
+    }
+    error.map(|e| format!("{}\n  from {}\n  got  {}\n  want {}", e, show(&before), show(&cpu), show(&want)))
+}
+
+fn main() -> ExitCode {
+    let mut memory = vec![0u8; 0x100_0000];
+    let mut passed = 0;
+    let mut failed = 0;
+    for path in std::env::args().skip(1) {
+        let mut from = Input { data: std::fs::read(&path).unwrap(), pos: 0 };
+        let mut here = 0;
+        while from.pos < from.data.len() {
+            let opcode = from.u8();
+            match run_case(&mut from, &mut memory) {
+                None => passed += 1,
+                Some(error) => {
+                    failed += 1;
+                    here += 1;
+                    if here <= 1 {
+                        println!("FAIL {:02X} {}", opcode, error);
+                    }
+                }
+            }
+        }
+        if here > 0 {
+            println!("{}: {} failed", path, here);
+        }
+    }
+    println!("cpucheck: {} passed, {} failed", passed, failed);
+    if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

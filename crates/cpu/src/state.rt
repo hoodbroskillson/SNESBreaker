@@ -1,0 +1,66 @@
+//! The CPU's part of a savestate. Every field decides what the CPU does next, so the identity of
+//! a state and the saved state are the same bytes.
+#![dialect(Rust)]
+
+use crate::{Cpu, Hardware, Phase};
+use codec::{Reader, put_bool, put_u16, put_u32, put_u8};
+
+pub fn save(cpu: &Cpu, out: &mut Vec<u8>) {
+    put_u16(out, cpu.a);
+    put_u16(out, cpu.x);
+    put_u16(out, cpu.y);
+    put_u16(out, cpu.s);
+    put_u16(out, cpu.d);
+    put_u8(out, cpu.dbr);
+    put_u8(out, cpu.pbr);
+    put_u16(out, cpu.pc);
+    put_u8(out, cpu.p);
+    put_bool(out, cpu.e);
+    put_bool(out, cpu.sync());
+    put_u8(out, cpu.mode);
+    put_u8(out, cpu.op);
+    put_u8(out, cpu.step);
+    put_u32(out, cpu.opr);
+    put_u32(out, cpu.ptr);
+    put_u16(out, cpu.dat);
+    put_u32(out, cpu.held);
+    put_u8(out, match cpu.hw {
+        Hardware::Reset => 0,
+        Hardware::Nmi => 1,
+        Hardware::Irq => 2,
+    });
+    put_bool(out, cpu.nmi_prev);
+    put_bool(out, cpu.nmi_pending);
+    put_bool(out, cpu.irq_line);
+    put_bool(out, cpu.due);
+}
+
+pub fn load(cpu: &mut Cpu, from: &mut Reader) {
+    cpu.a = from.u16();
+    cpu.x = from.u16();
+    cpu.y = from.u16();
+    cpu.s = from.u16();
+    cpu.d = from.u16();
+    cpu.dbr = from.u8();
+    cpu.pbr = from.u8();
+    cpu.pc = from.u16();
+    cpu.p = from.u8();
+    cpu.e = from.bool();
+    cpu.phase = if from.bool() { Phase::Fetch } else { Phase::Exec };
+    cpu.mode = from.below(64);
+    cpu.op = from.u8();
+    cpu.step = from.below(16);
+    cpu.opr = from.u32();
+    cpu.ptr = from.u32();
+    cpu.dat = from.u16();
+    cpu.held = from.u32();
+    cpu.hw = match from.below(3) {
+        0 => Hardware::Reset,
+        1 => Hardware::Nmi,
+        _ => Hardware::Irq,
+    };
+    cpu.nmi_prev = from.bool();
+    cpu.nmi_pending = from.bool();
+    cpu.irq_line = from.bool();
+    cpu.due = from.bool();
+}

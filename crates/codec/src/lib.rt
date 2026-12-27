@@ -1,0 +1,98 @@
+//! Little-endian savestates, shared by every chip.
+//!
+//! Reading never fails in place: a reader that runs out, or meets a value that no machine holds,
+//! gives a harmless value and remembers that the state was bad. The console looks at `ok` once, at
+//! the end, and keeps nothing of a bad state.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+pub fn put_u8(out: &mut Vec<u8>, v: u8) {
+    out.push(v);
+}
+
+pub fn put_bool(out: &mut Vec<u8>, v: bool) {
+    out.push(if v { 1 } else { 0 });
+}
+
+pub fn put_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+pub fn put_i16(out: &mut Vec<u8>, v: i16) {
+    put_u16(out, v as u16);
+}
+
+pub fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+pub struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    bad: bool,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(data: &'a [u8]) -> Reader<'a> {
+        Reader { data, pos: 0, bad: false }
+    }
+
+    pub fn u8(&mut self) -> u8 {
+        if self.pos < self.data.len() {
+            let v = self.data[self.pos];
+            self.pos = self.pos.wrapping_add(1);
+            v
+        } else {
+            self.bad = true;
+            0
+        }
+    }
+
+    pub fn u16(&mut self) -> u16 {
+        let low = self.u8() as u16;
+        let high = self.u8() as u16;
+        low | (high << 8)
+    }
+
+    pub fn i16(&mut self) -> i16 {
+        self.u16() as i16
+    }
+
+    pub fn u32(&mut self) -> u32 {
+        let low = self.u16() as u32;
+        let high = self.u16() as u32;
+        low | (high << 16)
+    }
+
+    pub fn bool(&mut self) -> bool {
+        self.below(2) == 1
+    }
+
+    /// A byte that has to be less than `limit`.
+    pub fn below(&mut self, limit: u8) -> u8 {
+        let v = self.u8();
+        if v >= limit {
+            self.bad = true;
+            0
+        } else {
+            v
+        }
+    }
+
+    /// Fills `out` from the state.
+    pub fn bytes(&mut self, out: &mut [u8]) {
+        for i in 0..out.len() {
+            out[i] = self.u8();
+        }
+    }
+
+    pub fn reject(&mut self) {
+        self.bad = true;
+    }
+
+    /// True if everything read was good and nothing is left over.
+    pub fn ok(&self) -> bool {
+        !self.bad && self.pos == self.data.len()
+    }
+}

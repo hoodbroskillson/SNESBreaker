@@ -1,0 +1,250 @@
+//! What an instruction does once its bus program has run, and the values that it stores and pushes.
+#![dialect(Rust)]
+
+use crate::address;
+use crate::alu;
+use crate::alu::{load_a, set_flag, set_nz};
+use crate::decode::*;
+use crate::{Cpu, Hardware, Phase};
+use crate::{FLAG_C, FLAG_D, FLAG_I, FLAG_M, FLAG_N, FLAG_V, FLAG_X, FLAG_Z};
+
+/// The value that a store writes.
+pub fn stored(cpu: &Cpu) -> u16 {
+    match cpu.op {
+        OP_STA => cpu.a,
+        OP_STX => cpu.x,
+        OP_STY => cpu.y,
+        _ => 0,
+    }
+}
+
+/// The word, or in its low half the byte, that a push writes.
+pub fn pushed_word(cpu: &Cpu) -> u16 {
+    match cpu.op {
+        OP_PHA => cpu.a,
+        OP_PHX => cpu.x,
+        OP_PHY => cpu.y,
+        OP_PHD => cpu.d,
+        OP_PHB => cpu.dbr as u16,
+        OP_PHK => cpu.pbr as u16,
+        OP_PHP => cpu.p as u16,
+        OP_PEA => (cpu.opr & 0xFFFF) as u16,
+        OP_PEI => (cpu.ptr & 0xFFFF) as u16,
+        OP_PER => cpu.pc.wrapping_add((cpu.opr & 0xFFFF) as u16),
+        _ => 0,
+    }
+}
+
+/// JSR and JSL push the address of their own last byte.
+pub fn return_address(cpu: &Cpu) -> u16 {
+    if cpu.op == OP_JSR || cpu.op == OP_JSL { cpu.pc.wrapping_sub(1) } else { cpu.pc }
+}
+
+/// In emulation mode bit 4 on the stack tells BRK from an interrupt.
+pub fn pushed_p(cpu: &Cpu) -> u8 {
+    if cpu.e && cpu.op == OP_HWI { cpu.p & !FLAG_X } else { cpu.p }
+}
+
+pub fn branch_taken(cpu: &Cpu) -> bool {
+    match cpu.op {
+        OP_BPL => (cpu.p & FLAG_N) == 0,
+        OP_BMI => (cpu.p & FLAG_N) != 0,
+        OP_BVC => (cpu.p & FLAG_V) == 0,
+        OP_BVS => (cpu.p & FLAG_V) != 0,
+        OP_BCC => (cpu.p & FLAG_C) == 0,
+        OP_BCS => (cpu.p & FLAG_C) != 0,
+        OP_BNE => (cpu.p & FLAG_Z) == 0,
+        OP_BEQ => (cpu.p & FLAG_Z) != 0,
+        _ => true,
+    }
+}
+
+pub fn modify_memory(cpu: &mut Cpu) {
+    let wide = cpu.wide();
+    let op = cpu.op;
+    let value = cpu.dat;
+    let result = alu::modify(cpu, op, value, wide);
+    cpu.dat = result;
+}
+
+pub fn pulled_byte(cpu: &mut Cpu, micro: u8, data: u8) {
+    match micro {
+        U_LL => cpu.dat = data as u16,
+        U_LH => cpu.dat = (cpu.dat & 0xFF) | ((data as u16) << 8),
+        U_LCL => cpu.ptr = data as u32,
+        U_LCH => cpu.ptr = (cpu.ptr & 0xFF) | ((data as u32) << 8),
+        U_LB | U_LBN => cpu.pbr = data,
+        U_LP => cpu.p = data,
+        _ => {}
+    }
+}
+
+/// The end of an instruction.
+pub fn finish(cpu: &mut Cpu) {
+    cpu.phase = Phase::Fetch;
+    let wide = cpu.wide();
+    let op = cpu.op;
+    if cpu.mode == MODE_IMM {
+        cpu.dat = (cpu.opr & 0xFFFF) as u16;
+    }
+    if op <= OP_BIM || (op >= OP_LDX && op <= OP_CPY) {
+        alu::read_op(cpu, op, wide);
+    } else if op >= OP_ASL && op <= OP_DEC {
+        if cpu.mode == MODE_IMP {
+            let value = alu::modify(cpu, op, cpu.a, wide);
+            cpu.a = alu::merge(cpu.a, value, wide);
+        }
+    } else if op >= OP_CLC {
+        implied(cpu, op);
+    } else if op >= OP_BPL {
+        control(cpu, op);
+    } else {
+        stack_op(cpu, op, wide);
+    }
+    cpu.normalize();
+}
+
+fn stack_op(cpu: &mut Cpu, op: u8, wide: bool) {
+    let value = cpu.dat;
+    match op {
+        OP_PLA => load_a(cpu, value, wide),
+        OP_PLX => {
+            cpu.x = value;
+            set_nz(cpu, value, wide);
+        }
+        OP_PLY => {
+            cpu.y = value;
+            set_nz(cpu, value, wide);
+        }
+        OP_PLD => {
+            cpu.d = value;
+            set_nz(cpu, value, true);
+        }
+        OP_PLB => {
+            cpu.dbr = (value & 0xFF) as u8;
+            set_nz(cpu, value, false);
+        }
+        OP_PLP => cpu.p = (value & 0xFF) as u8,
+        OP_REP => cpu.p = cpu.p & !((cpu.opr & 0xFF) as u8),
+        OP_SEP => cpu.p = cpu.p | ((cpu.opr & 0xFF) as u8),
+        // The traces skip the second byte in an internal cycle. UNPINNED on a console.
+        OP_WDM => cpu.pc = cpu.pc.wrapping_add(1),
+        OP_BRK | OP_COP | OP_HWI => vectored(cpu),
+        _ => {}
+    }
+}
+
+fn vectored(cpu: &mut Cpu) {
+    cpu.pc = (cpu.ptr & 0xFFFF) as u16;
+    cpu.pbr = 0;
+    cpu.p = (cpu.p | FLAG_I) & !FLAG_D;
+}
+
+fn control(cpu: &mut Cpu, op: u8) {
+    let operand = (cpu.opr & 0xFFFF) as u16;
+    let pointer = (cpu.ptr & 0xFFFF) as u16;
+    match op {
+        OP_BRL => cpu.pc = cpu.pc.wrapping_add(operand),
+        OP_JMP | OP_JSR => cpu.pc = operand,
+        OP_JML | OP_JSL => {
+            cpu.pc = operand;
+            cpu.pbr = ((cpu.opr >> 16) & 0xFF) as u8;
+        }
+        OP_JMI => {
+            cpu.pc = pointer;
+            if cpu.mode == MODE_JIL {
+                cpu.pbr = ((cpu.ptr >> 16) & 0xFF) as u8;
+            }
+        }
+        OP_JSI | OP_RTI => cpu.pc = pointer,
+        OP_RTS | OP_RTL => cpu.pc = pointer.wrapping_add(1),
+        OP_MVN => block_moved(cpu, 1),
+        OP_MVP => block_moved(cpu, 0xFFFF),
+        OP_WAI | OP_STP => {}
+        _ => {
+            if branch_taken(cpu) {
+                cpu.pc = address::branch_target(cpu);
+            }
+        }
+    }
+}
+
+/// One byte of a block move. The instruction repeats, fetch and all, until A wraps.
+fn block_moved(cpu: &mut Cpu, by: u16) {
+    cpu.dbr = (cpu.opr & 0xFF) as u8;
+    cpu.x = cpu.x.wrapping_add(by);
+    cpu.y = cpu.y.wrapping_add(by);
+    if cpu.a != 0 {
+        cpu.pc = cpu.pc.wrapping_sub(3);
+    }
+    cpu.a = cpu.a.wrapping_sub(1);
+}
+
+fn implied(cpu: &mut Cpu, op: u8) {
+    match op {
+        OP_CLC => cpu.p = cpu.p & !FLAG_C,
+        OP_SEC => cpu.p = cpu.p | FLAG_C,
+        OP_CLI => cpu.p = cpu.p & !FLAG_I,
+        OP_SEI => cpu.p = cpu.p | FLAG_I,
+        OP_CLV => cpu.p = cpu.p & !FLAG_V,
+        OP_CLD => cpu.p = cpu.p & !FLAG_D,
+        OP_SED => cpu.p = cpu.p | FLAG_D,
+        OP_XCE => {
+            let carry = (cpu.p & FLAG_C) != 0;
+            cpu.p = set_flag(cpu.p, FLAG_C, cpu.e);
+            cpu.e = carry;
+        }
+        OP_XBA => {
+            cpu.a = cpu.a.rotate_left(8);
+            set_nz(cpu, cpu.a, false);
+        }
+        OP_TCS => cpu.s = cpu.a,
+        OP_TXS => cpu.s = cpu.x,
+        OP_TSC => transfer_a(cpu, cpu.s),
+        OP_TDC => transfer_a(cpu, cpu.d),
+        OP_TCD => {
+            cpu.d = cpu.a;
+            set_nz(cpu, cpu.a, true);
+        }
+        _ => index_op(cpu, op),
+    }
+}
+
+fn transfer_a(cpu: &mut Cpu, value: u16) {
+    cpu.a = value;
+    set_nz(cpu, value, true);
+}
+
+fn index_op(cpu: &mut Cpu, op: u8) {
+    let wide = (cpu.p & FLAG_X) == 0;
+    match op {
+        OP_TXA => {
+            let wide_a = (cpu.p & FLAG_M) == 0;
+            load_a(cpu, cpu.x, wide_a);
+        }
+        OP_TYA => {
+            let wide_a = (cpu.p & FLAG_M) == 0;
+            load_a(cpu, cpu.y, wide_a);
+        }
+        OP_TAX => set_x(cpu, cpu.a, wide),
+        OP_TYX => set_x(cpu, cpu.y, wide),
+        OP_TSX => set_x(cpu, cpu.s, wide),
+        OP_INX => set_x(cpu, cpu.x.wrapping_add(1), wide),
+        OP_DEX => set_x(cpu, cpu.x.wrapping_sub(1), wide),
+        OP_TAY => set_y(cpu, cpu.a, wide),
+        OP_TXY => set_y(cpu, cpu.x, wide),
+        OP_INY => set_y(cpu, cpu.y.wrapping_add(1), wide),
+        OP_DEY => set_y(cpu, cpu.y.wrapping_sub(1), wide),
+        _ => {}
+    }
+}
+
+fn set_x(cpu: &mut Cpu, value: u16, wide: bool) {
+    cpu.x = value & alu::mask(wide);
+    set_nz(cpu, value, wide);
+}
+
+fn set_y(cpu: &mut Cpu, value: u16, wide: bool) {
+    cpu.y = value & alu::mask(wide);
+    set_nz(cpu, value, wide);
+}
