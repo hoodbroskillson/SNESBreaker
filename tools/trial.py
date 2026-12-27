@@ -17,7 +17,8 @@ Taken from RATNes (https://github.com/mikolalysenko/ratnes), Copyright (c) 2026 
 under the MIT License, which is also this project's.
 
 CRATE is a folder with a BUILD.bazel, such as crates/lift or tools/liftcheck; a
-bare name such as `lift` is looked up under crates/ and tools/.
+bare name such as `lift` is looked up under crates/ and tools/, and
+`snesbreaker` is the program itself.
 
 A theorem step of a large crate takes about 3 GB with two threads, the default,
 and more with each further one. Past the sandbox's limit the run just dies.
@@ -79,7 +80,7 @@ def read_build(path, wanted):
 class Crate:
     def __init__(self, label, folder, is_library):
         self.label, self.folder, self.is_library = label, folder, is_library
-        self.name = folder.name if is_library else label.rpartition("/")[2]
+        self.name = folder.name if is_library else re.split("[/:]", label)[-1]
         calls = [kw for _, kw in read_build(folder / "BUILD.bazel", {"rattle_library", "rattle_binary"})]
         rule = next((kw for kw in calls if kw["name"] == self.name), None)
         if rule is None:
@@ -109,7 +110,7 @@ class Crate:
 def folder_of(label):
     if label.startswith(LIBRARY):
         return RATTLE_HOME / "library" / label.removeprefix(LIBRARY), True
-    return PROJECT / label.removeprefix("//"), False
+    return PROJECT / label.removeprefix("//").partition(":")[0], False
 
 
 def load_crates(label):
@@ -325,6 +326,8 @@ class Trial:
 
 
 def find_label(name):
+    if name == "snesbreaker":
+        return "//:snesbreaker"
     if name.startswith("//"):
         name = name[2:]
     for folder in (name, f"crates/{name}", f"tools/{name}"):
