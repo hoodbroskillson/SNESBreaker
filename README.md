@@ -39,7 +39,7 @@ It needs x86-64 Linux and your own dumps of your own cartridges. None are here, 
     bazel build //:snesbreaker              # checks every proof
 
     snesbreaker run ROM --frames 600 --png out.png --wav out.wav
-    snesbreaker run ROM --movie FILE.sbm --frames 4301 --peek 0100
+    snesbreaker run ROM --movie FILE.sbm --frames 4232 --peek 0100
     snesbreaker search ROM --load-state S --buttons -,right,right+y --goal '94.w>=81' --max-depth 8
     snesbreaker pipe ROM                    # a line protocol for other programs: docs/pipe.md
 

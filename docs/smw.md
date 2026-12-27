@@ -4,11 +4,11 @@ The first game to be searched. Bring your own ROM: nothing of the game is in thi
 
     python3 -I tools/smw/play.py BINARY ROM MOVIE       # finds a way through a level, in minutes
     python3 -I tools/smw/addresses.py BINARY ROM MOVIE  # checks the addresses below
-    snesbreaker run ROM --movie MOVIE --frames 4301 --peek 1F2E --peek 1ECC --png map.png
+    snesbreaker run ROM --movie MOVIE --frames 4232 --peek 1F2E --peek 1ECC --png map.png
 
 `tools/smw/yoshis-island-2.sbm` is a movie that `play.py` found: from power on through Yoshi's
 Island 2 and back to the map. It is a proof that the game can be played on this model, not a fast
-time: the goal is 1705 frames after the level starts.
+time: the goal is 1635 frames after the level starts.
 
 ## From power on
 
@@ -26,9 +26,9 @@ in every eight from power on, so menus are answered at once.
 | 1379 | 0E | overworld |
 | 1490 | 0F | Yoshi's Island 2 is entered |
 | 1656 | 14 | the level can be played |
-| 3361 | 14 | the goal: $1493 becomes FF |
-| 3959 | 0C | the level fades out |
-| 4060 | 0E | overworld |
+| 3291 | 14 | the goal: $1493 becomes FF |
+| 3890 | 0C | the level fades out |
+| 3991 | 0E | overworld |
 
 With no button pressed the title comes at 408 and the demo runs until 1835.
 
@@ -62,7 +62,7 @@ was checked by `tools/smw/addresses.py` except where it says otherwise.
 | 0019 | power-up: 0 small (K) | only 0 was seen |
 | 009D | not 0 stops everything else (K) | 30 while he dies |
 | 0DBE | lives less one (K) | 4, and 3 after a death |
-| 0DBF | coins (K) | 11 at the end of the movie |
+| 0DBF | coins (K) | 13 at the end of the movie |
 | 0F30 | counts frames down to one unit of the clock (M) | 41 frames a unit: it is set to 40 and counts to below 0 |
 | 0F31-0F33 | the clock's three digits (M) | as said |
 | 13BF | number of the level (K) | 2A for Yoshi's Island 2 |
@@ -71,22 +71,29 @@ was checked by `tools/smw/addresses.py` except where it says otherwise.
 | 13E4 | run meter, up to 70 (K) | 70 when 007B is at its highest |
 | 13EF | on the ground (K) | 1 at the start; not checked in the air |
 | 1493 | counts down after the goal (M) | FF at the goal, 0 599 frames later |
-| 1EA2 + level | what is known of a level; 80 is finished (K) | 1ECC goes from 02 to 82 at frame 4061, then 8A |
+| 1EA2 + level | what is known of a level; 80 is finished (K) | 1ECC goes from 02 to 82 at frame 3992, then 8A |
 | 1F17, 1F19 | place on the map (K) | 68, 78 at Yoshi's house; 98, 88 at Yoshi's Island 2; not in the script |
-| 1F2E | exits found (K) | 0, and 1 from frame 4136 |
+| 1F2E | exits found (K) | 0, and 1 from frame 4067 |
 
 To ask whether a level is finished, look at 1493 for the goal itself and at 1EA2 + level and 1F2E
 for the game's own record of it.
 
 ## Slow frames
 
-In the movie 0013 misses a step in 37 frames of the level, all from 3864 to 3958, while the circle
-closes after the goal. At frame 3870 the main loop ends 55 lines too late, on line 18 of the next
-picture. Whether a real console is as slow there has not been compared.
+In the movie 0013 misses a step in 38 frames of the level, all from 3794 to 3887, while the circle
+closes after the goal: the main loop then ends too late for the next picture. Whether a real console is
+as slow there has not been compared.
 
 ## The search
 
-`play.py` is a beam search. A choice is a pad held for eight frames: run, a high or a short jump, or let go
-of the direction. States where Mario dies are dropped; of the others the ten furthest to the right
-are kept, no two of them alike in place and speed. Two consoles share the work. It is not
-exhaustive and its times bound nothing.
+`play.py` is a beam search. A choice is a pad held for some frames: run, a high or a short jump, a jump
+half way, or let go of the direction. States where Mario dies are dropped. The others are ordered by how
+far to the right they are, with something added for speed and for a full run meter, and the first ones are
+kept, no two of them alike in place and speed. All consoles share the work.
+
+| Kept | Frames held | Goal, frames into the level | Time on four cores |
+|---:|---:|---:|---:|
+| 10 | 8 | 1638 | 52 s |
+| 40 | 6 | 1635 | 173 s |
+
+The movie here is the second. The search is not exhaustive and its times bound nothing.
