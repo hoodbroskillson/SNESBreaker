@@ -1,0 +1,45 @@
+//! The SPC700's part of a savestate. Every field decides what it does next.
+#![dialect(Rust)]
+
+use crate::Spc;
+use codec::{Reader, put_bool, put_u16, put_u8};
+
+pub fn save(spc: &Spc, out: &mut Vec<u8>) {
+    put_u8(out, spc.a);
+    put_u8(out, spc.x);
+    put_u8(out, spc.y);
+    put_u8(out, spc.sp);
+    put_u16(out, spc.pc);
+    put_u8(out, spc.psw);
+    put_bool(out, spc.fetching);
+    put_u8(out, spc.opcode);
+    put_u8(out, spc.mode);
+    put_u8(out, spc.op);
+    put_u8(out, spc.step);
+    put_u8(out, spc.op1);
+    put_u8(out, spc.op2);
+    put_u16(out, spc.ptr);
+    put_u8(out, spc.src);
+    put_u8(out, spc.dat);
+    put_u8(out, spc.high);
+}
+
+pub fn load(spc: &mut Spc, from: &mut Reader) {
+    spc.a = from.u8();
+    spc.x = from.u8();
+    spc.y = from.u8();
+    spc.sp = from.u8();
+    spc.pc = from.u16();
+    spc.psw = from.u8();
+    spc.fetching = from.bool();
+    spc.opcode = from.u8();
+    spc.mode = from.below(64);
+    spc.op = from.u8();
+    spc.step = from.below(16);
+    spc.op1 = from.u8();
+    spc.op2 = from.u8();
+    spc.ptr = from.u16();
+    spc.src = from.u8();
+    spc.dat = from.u8();
+    spc.high = from.u8();
+}

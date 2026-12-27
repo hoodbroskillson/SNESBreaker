@@ -1,0 +1,198 @@
+//! Arithmetic. Every function takes the processor for its flags and returns the result.
+#![dialect(Rust)]
+
+use crate::decode::*;
+use crate::{FLAG_C, FLAG_H, FLAG_N, FLAG_V, FLAG_Z, Spc};
+
+/// `left op right`, for the operations that work between any two places.
+pub fn binary(spc: &mut Spc, op: u8, left: u8, right: u8) -> u8 {
+    match op {
+        OP_OR => logic(spc, left | right),
+        OP_AND => logic(spc, left & right),
+        OP_EOR => logic(spc, left ^ right),
+        OP_CMP => {
+            compare(spc, left, right);
+            left
+        }
+        OP_ADC => {
+            let carry = spc.flag(FLAG_C);
+            add(spc, left, right, carry)
+        }
+        OP_SBC => {
+            let carry = spc.flag(FLAG_C);
+            add(spc, left, !right, carry)
+        }
+        _ => right,
+    }
+}
+
+pub fn logic(spc: &mut Spc, value: u8) -> u8 {
+    spc.set_nz(value);
+    value
+}
+
+pub fn compare(spc: &mut Spc, left: u8, right: u8) {
+    spc.set_flag(FLAG_C, left >= right);
+    spc.set_nz(left.wrapping_sub(right));
+}
+
+fn add(spc: &mut Spc, left: u8, right: u8, carry: bool) -> u8 {
+    let c: u16 = if carry { 1 } else { 0 };
+    let wide = (left as u16) + (right as u16) + c;
+    let sum = (wide & 0xFF) as u8;
+    spc.set_flag(FLAG_C, wide > 0xFF);
+    spc.set_flag(FLAG_H, ((left ^ right ^ sum) & 0x10) != 0);
+    spc.set_flag(FLAG_V, (!(left ^ right) & (left ^ sum) & 0x80) != 0);
+    logic(spc, sum)
+}
+
+/// The operations that change a byte in place.
+pub fn modify(spc: &mut Spc, op: u8, value: u8) -> u8 {
+    let carry = spc.flag(FLAG_C);
+    match op {
+        OP_ASL => shifted(spc, value << 1, value >= 0x80),
+        OP_ROL => shifted(spc, (value << 1) | (if carry { 1 } else { 0 }), value >= 0x80),
+        OP_LSR => shifted(spc, value >> 1, (value & 1) != 0),
+        OP_ROR => shifted(spc, (value >> 1) | (if carry { 0x80 } else { 0 }), (value & 1) != 0),
+        OP_INC => logic(spc, value.wrapping_add(1)),
+        OP_DEC => logic(spc, value.wrapping_sub(1)),
+        OP_DBNZ => value.wrapping_sub(1),
+        OP_TSET1 => {
+            spc.set_nz(spc.a.wrapping_sub(value));
+            value | spc.a
+        }
+        OP_TCLR1 => {
+            spc.set_nz(spc.a.wrapping_sub(value));
+            value & !spc.a
+        }
+        _ => modify_bit(spc, op, value, carry),
+    }
+}
+
+fn shifted(spc: &mut Spc, value: u8, carry: bool) -> u8 {
+    spc.set_flag(FLAG_C, carry);
+    logic(spc, value)
+}
+
+/// The bit that an absolute bit operand names, as a mask.
+pub fn operand_bit(spc: &Spc) -> u8 {
+    1u8.wrapping_shl((spc.op2 >> 5) as u32)
+}
+
+/// The bit that the opcode itself names, as a mask.
+pub fn opcode_bit(spc: &Spc) -> u8 {
+    1u8.wrapping_shl((spc.opcode >> 5) as u32)
+}
+
+fn modify_bit(spc: &Spc, op: u8, value: u8, carry: bool) -> u8 {
+    match op {
+        OP_SET1 => value | opcode_bit(spc),
+        OP_CLR1 => value & !opcode_bit(spc),
+        OP_NOT1 => value ^ operand_bit(spc),
+        OP_STC => if carry { value | operand_bit(spc) } else { value & !operand_bit(spc) },
+        _ => value,
+    }
+}
+
+/// The operations on C and a bit in memory.
+pub fn carry_bit(spc: &mut Spc, op: u8) {
+    let bit = (spc.dat & operand_bit(spc)) != 0;
+    let carry = spc.flag(FLAG_C);
+    let result = match op {
+        OP_OR1 => carry || bit,
+        OP_OR1N => carry || !bit,
+        OP_AND1 => carry && bit,
+        OP_AND1N => carry && !bit,
+        OP_EOR1 => carry != bit,
+        _ => bit,
+    };
+    spc.set_flag(FLAG_C, result);
+}
+
+/// The operations between YA and a word in memory.
+pub fn word(spc: &mut Spc, op: u8) {
+    let value = ((spc.high as u16) << 8) | (spc.dat as u16);
+    let ya = spc.ya();
+    match op {
+        OP_ADDW => add_word(spc, spc.dat, spc.high, false),
+        OP_SUBW => add_word(spc, !spc.dat, !spc.high, true),
+        OP_CMPW => {
+            spc.set_flag(FLAG_C, ya >= value);
+            word_nz(spc, ya.wrapping_sub(value));
+        }
+        OP_LDW => {
+            spc.a = spc.dat;
+            spc.y = spc.high;
+            word_nz(spc, value);
+        }
+        OP_INCW | OP_DECW => word_nz(spc, value),
+        _ => {}
+    }
+}
+
+fn word_nz(spc: &mut Spc, value: u16) {
+    spc.set_flag(FLAG_Z, value == 0);
+    spc.set_flag(FLAG_N, value >= 0x8000);
+}
+
+fn add_word(spc: &mut Spc, low: u8, high: u8, carry: bool) {
+    let a = add(spc, spc.a, low, carry);
+    let middle = spc.flag(FLAG_C);
+    let y = add(spc, spc.y, high, middle);
+    spc.a = a;
+    spc.y = y;
+    spc.set_flag(FLAG_Z, a == 0 && y == 0);
+}
+
+pub fn multiply(spc: &mut Spc) {
+    let product = (spc.y as u16) * (spc.a as u16);
+    spc.a = (product & 0xFF) as u8;
+    spc.y = (product >> 8) as u8;
+    spc.set_nz(spc.y);
+}
+
+/// DIV YA,X. The quotient has nine bits, V its top one. Past that the divider gives what its
+/// circuit gives. https://wiki.superfamicom.org/spc700-reference
+pub fn divide(spc: &mut Spc) {
+    let ya = spc.ya() as u32;
+    let x = spc.x as u32;
+    let y = spc.y as u32;
+    spc.set_flag(FLAG_H, (spc.y & 15) >= (spc.x & 15));
+    spc.set_flag(FLAG_V, y >= x);
+    if y < x * 2 {
+        spc.a = (quotient(ya, x) & 0xFF) as u8;
+        spc.y = (ya.wrapping_sub(quotient(ya, x).wrapping_mul(x)) & 0xFF) as u8;
+    } else {
+        let over = ya.wrapping_sub(x << 9);
+        let by = 256 - x;
+        spc.a = (255u32.wrapping_sub(quotient(over, by)) & 0xFF) as u8;
+        spc.y = (x.wrapping_add(over.wrapping_sub(quotient(over, by).wrapping_mul(by))) & 0xFF) as u8;
+    }
+    spc.set_nz(spc.a);
+}
+
+fn quotient(value: u32, by: u32) -> u32 {
+    if by == 0 { 0 } else { value / by }
+}
+
+pub fn decimal_add(spc: &mut Spc) {
+    if spc.flag(FLAG_C) || spc.a > 0x99 {
+        spc.a = spc.a.wrapping_add(0x60);
+        spc.set_flag(FLAG_C, true);
+    }
+    if spc.flag(FLAG_H) || (spc.a & 15) > 9 {
+        spc.a = spc.a.wrapping_add(6);
+    }
+    spc.set_nz(spc.a);
+}
+
+pub fn decimal_subtract(spc: &mut Spc) {
+    if !spc.flag(FLAG_C) || spc.a > 0x99 {
+        spc.a = spc.a.wrapping_sub(0x60);
+        spc.set_flag(FLAG_C, false);
+    }
+    if !spc.flag(FLAG_H) || (spc.a & 15) > 9 {
+        spc.a = spc.a.wrapping_sub(6);
+    }
+    spc.set_nz(spc.a);
+}

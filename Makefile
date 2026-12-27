@@ -14,11 +14,18 @@ library := core=$(libs)/core/src/lib.rt \
            alloc=$(libs)/alloc/src/lib.rt,core,global \
            std=$(libs)/std/src/lib.rt,core,access,alloc,global,heap,os
 crates := codec=crates/codec/src/lib.rt,core,std \
-          cpu=crates/cpu/src/lib.rt,core,std,codec
+          cpu=crates/cpu/src/lib.rt,core,std,codec \
+          spc=crates/spc/src/lib.rt,core,std,codec
 
-.PHONY: dev cpucheck
-cpucheck: flags = -O3 --whole-program
+# The harnesses that tests drive: see each one's first lines under tools.
+.PHONY: dev cpucheck spccheck
+cpucheck spccheck: flags = -O3 --whole-program
 cpucheck:
 	mkdir -p $(OUT)
 	$(build) --crate-name cpucheck --output $(OUT)/cpucheck $(library) $(crates) \
 		cpucheck=tools/cpucheck/src/main.rt,core,std,cpu
+
+spccheck:
+	mkdir -p $(OUT)
+	$(build) --crate-name spccheck --output $(OUT)/spccheck $(library) $(crates) \
+		spccheck=tools/spccheck/src/main.rt,core,std,spc

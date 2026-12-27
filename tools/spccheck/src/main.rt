@@ -1,0 +1,144 @@
+//! spccheck: runs the SPC700 alone against recorded bus traces.
+//!
+//! Reads files of cases that tests/traces.py makes from SingleStepTests/spc700. A case is, all
+//! little endian: the opcode; the registers before and after (pc, sp, psw, a, x, y);
+//! and three counted lists: memory before, memory after (address, byte), and bus cycles (address,
+//! byte, flags: 1 write, 2 not internal, 4 byte known).
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use spc::Spc;
+use std::process::ExitCode;
+
+struct Input {
+    data: Vec<u8>,
+    pos: usize,
+}
+
+impl Input {
+    fn u8(&mut self) -> u8 {
+        let v = self.data[self.pos];
+        self.pos += 1;
+        v
+    }
+    fn u16(&mut self) -> u16 {
+        let low = self.u8() as u16;
+        low | ((self.u8() as u16) << 8)
+    }
+    fn u32(&mut self) -> u32 {
+        let low = self.u16() as u32;
+        low | ((self.u16() as u32) << 16)
+    }
+}
+
+fn registers(from: &mut Input) -> Spc {
+    let mut spc = Spc::power_on(from.u16());
+    spc.sp = from.u8();
+    spc.psw = from.u8();
+    spc.a = from.u8();
+    spc.x = from.u8();
+    spc.y = from.u8();
+    spc
+}
+
+fn show(c: &Spc) -> String {
+    format!("pc={:04X} a={:02X} x={:02X} y={:02X} sp={:02X} psw={:02X}", c.pc, c.a, c.x, c.y, c.sp, c.psw)
+}
+
+fn check_cycle(spc: &mut Spc, memory: &mut [u8], from: &mut Input, n: u16) -> Option<String> {
+    let addr = from.u32();
+    let byte = from.u8();
+    let flags = from.u8();
+    let pins = spc.pins();
+    let valid = flags & 2 != 0;
+    if pins.valid != valid {
+        return Some(format!("cycle {} valid={}", n, pins.valid));
+    }
+    let mut data = byte;
+    if valid {
+        if pins.addr as u32 != addr || pins.write != (flags & 1 != 0) {
+            return Some(format!("cycle {} addr={:04X} want={:04X} write={}", n, pins.addr, addr, pins.write));
+        }
+        if pins.write {
+            if pins.data != byte {
+                return Some(format!("cycle {} wrote={:02X} want={:02X}", n, pins.data, byte));
+            }
+            memory[addr as usize] = pins.data;
+        } else {
+            data = memory[addr as usize];
+        }
+    }
+    spc.clock(data);
+    None
+}
+
+fn run_case(from: &mut Input, memory: &mut [u8]) -> Option<String> {
+    let mut spc = registers(from);
+    let before = spc;
+    let want = registers(from);
+    let mut touched: Vec<u32> = Vec::new();
+    for _ in 0..from.u16() {
+        let addr = from.u32();
+        memory[addr as usize] = from.u8();
+        touched.push(addr);
+    }
+    let mut after: Vec<(u32, u8)> = Vec::new();
+    for _ in 0..from.u16() {
+        let addr = from.u32();
+        after.push((addr, from.u8()));
+        touched.push(addr);
+    }
+    let cycles = from.u16();
+    let end = from.pos + (cycles as usize) * 6;
+    let mut error = None;
+    for n in 0..cycles {
+        error = check_cycle(&mut spc, memory, from, n);
+        if error.is_some() {
+            break;
+        }
+    }
+    from.pos = end;
+    if error.is_none() && show(&spc) != show(&want) {
+        error = Some(String::from("registers"));
+    }
+    if error.is_none() && !spc.sync() && !spc.halted() {
+        error = Some(String::from("the instruction outlasts its trace"));
+    }
+    for &(addr, byte) in after.iter() {
+        if error.is_none() && memory[addr as usize] != byte {
+            error = Some(format!("memory {:04X}={:02X} want={:02X}", addr, memory[addr as usize], byte));
+        }
+    }
+    for &addr in touched.iter() {
+        memory[addr as usize] = 0;
+    }
+    error.map(|e| format!("{}\n  from {}\n  got  {}\n  want {}", e, show(&before), show(&spc), show(&want)))
+}
+
+fn main() -> ExitCode {
+    let mut memory = vec![0u8; 0x1_0000];
+    let mut passed = 0;
+    let mut failed = 0;
+    for path in std::env::args().skip(1) {
+        let mut from = Input { data: std::fs::read(&path).unwrap(), pos: 0 };
+        let mut here = 0;
+        while from.pos < from.data.len() {
+            let opcode = from.u8();
+            match run_case(&mut from, &mut memory) {
+                None => passed += 1,
+                Some(error) => {
+                    failed += 1;
+                    here += 1;
+                    if here <= 1 {
+                        println!("FAIL {:02X} {}", opcode, error);
+                    }
+                }
+            }
+        }
+        if here > 0 {
+            println!("{}: {} failed", path, here);
+        }
+    }
+    println!("spccheck: {} passed, {} failed", passed, failed);
+    if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

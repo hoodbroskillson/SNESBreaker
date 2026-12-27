@@ -1,0 +1,150 @@
+//! The bus steps: what each one drives, and what it does with the byte that comes back.
+#![dialect(Rust)]
+
+use crate::decode::*;
+use crate::execute;
+use crate::{FLAG_B, FLAG_P, Pins, Spc};
+
+fn read(addr: u16) -> Pins {
+    Pins { addr, data: 0, write: false, valid: true }
+}
+
+fn write(addr: u16, data: u8) -> Pins {
+    Pins { addr, data, write: true, valid: true }
+}
+
+/// An address in the direct page, which wraps within it.
+fn direct(spc: &Spc, offset: u8) -> u16 {
+    if spc.flag(FLAG_P) { 0x0100 | (offset as u16) } else { offset as u16 }
+}
+
+fn absolute(spc: &Spc) -> u16 {
+    ((spc.op2 as u16) << 8) | (spc.op1 as u16)
+}
+
+fn stack(sp: u8) -> u16 {
+    0x0100 | (sp as u16)
+}
+
+/// The source of an operation between two places in memory.
+fn source(spc: &Spc) -> u16 {
+    if spc.mode == MODE_XY || spc.mode == MODE_XYC { direct(spc, spc.y) } else { direct(spc, spc.op1) }
+}
+
+/// The destination, or the only operand.
+fn target(spc: &Spc) -> u16 {
+    match spc.mode {
+        MODE_DPX | MODE_DXM | MODE_DXB => direct(spc, spc.op1.wrapping_add(spc.x)),
+        MODE_DPY | MODE_DYM => direct(spc, spc.op1.wrapping_add(spc.y)),
+        MODE_ABS | MODE_ABM | MODE_TST => absolute(spc),
+        MODE_ABX | MODE_AXM => absolute(spc).wrapping_add(spc.x as u16),
+        MODE_ABY | MODE_AYM => absolute(spc).wrapping_add(spc.y as u16),
+        MODE_IX | MODE_IXM | MODE_SXI | MODE_LXI | MODE_XY | MODE_XYC => direct(spc, spc.x),
+        MODE_IDX | MODE_IDM => spc.ptr,
+        MODE_IDY | MODE_IYM => spc.ptr.wrapping_add(spc.y as u16),
+        MODE_DD | MODE_DDC | MODE_DDM | MODE_DIM | MODE_DIC => direct(spc, spc.op2),
+        MODE_BIT | MODE_BIO | MODE_BST | MODE_BNT => absolute(spc) & 0x1FFF,
+        _ => direct(spc, spc.op1),
+    }
+}
+
+/// Byte `n` of the pointer that an indirect mode reads.
+fn pointer(spc: &Spc, n: u8) -> u16 {
+    match spc.mode {
+        MODE_JIX => absolute(spc).wrapping_add(spc.x as u16).wrapping_add(n as u16),
+        MODE_IDX | MODE_IDM => direct(spc, spc.op1.wrapping_add(spc.x).wrapping_add(n)),
+        _ => direct(spc, spc.op1.wrapping_add(n)),
+    }
+}
+
+/// TCALL n has its vector at $FFDE - 2n, and BRK shares that of TCALL 0.
+fn vector(spc: &Spc) -> u16 {
+    let n = if spc.op == OP_TCALL { (spc.opcode >> 4) as u16 } else { 0 };
+    0xFFDE - n * 2
+}
+
+pub fn pins(spc: &Spc) -> Pins {
+    match spc.micro() {
+        U_OP1 | U_OP2 | U_DR => read(spc.pc),
+        U_PL => read(pointer(spc, 0)),
+        U_PH => read(pointer(spc, 1)),
+        U_RS => read(source(spc)),
+        U_RD => read(target(spc)),
+        U_RH => read(direct(spc, spc.op1.wrapping_add(1))),
+        U_WR => write(target(spc), spc.dat),
+        U_WH => write(direct(spc, spc.op1.wrapping_add(1)), spc.high),
+        U_SCH => write(stack(spc.sp), (spc.pc >> 8) as u8),
+        U_SCL => write(stack(spc.sp), (spc.pc & 0xFF) as u8),
+        U_SP => write(stack(spc.sp), spc.psw),
+        U_SD => write(stack(spc.sp), execute::pushed(spc)),
+        U_LCL | U_LCH | U_LP | U_LD => read(stack(spc.sp.wrapping_add(1))),
+        U_VL => read(vector(spc)),
+        U_VH => read(vector(spc) | 1),
+        _ => Pins { addr: spc.pc, data: 0, write: false, valid: false },
+    }
+}
+
+fn high_half(low: u16, data: u8) -> u16 {
+    (low & 0xFF) | ((data as u16) << 8)
+}
+
+pub fn step(spc: &mut Spc, data: u8) {
+    let micro = spc.micro();
+    if micro == U_AGN {
+        spc.step = 0;
+        return;
+    }
+    match micro {
+        U_OP1 => {
+            spc.op1 = data;
+            spc.pc = spc.pc.wrapping_add(1);
+        }
+        U_OP2 => {
+            spc.op2 = data;
+            spc.pc = spc.pc.wrapping_add(1);
+        }
+        U_PL | U_VL | U_LCL => spc.ptr = data as u16,
+        U_PH | U_VH | U_LCH => spc.ptr = high_half(spc.ptr, data),
+        U_RS => spc.src = data,
+        U_RD => {
+            spc.dat = data;
+            execute::prepare(spc);
+        }
+        U_RH => {
+            spc.high = data;
+            execute::prepare_high(spc);
+        }
+        U_LP => spc.psw = data,
+        U_LD => spc.dat = data,
+        _ => {}
+    }
+    move_stack(spc, micro);
+    advance(spc);
+}
+
+fn move_stack(spc: &mut Spc, micro: u8) {
+    match micro {
+        U_SCH | U_SCL | U_SP | U_SD => spc.sp = spc.sp.wrapping_sub(1),
+        U_LCL | U_LCH | U_LP | U_LD => spc.sp = spc.sp.wrapping_add(1),
+        _ => {}
+    }
+}
+
+fn advance(spc: &mut Spc) {
+    spc.step = (spc.step & 0x0F) + 1;
+    if spc.micro() == U_BT && !execute::branch_taken(spc) {
+        // The two cycles of a taken branch are the last two of every program that has them.
+        spc.step = 15;
+    }
+    if spc.micro() == U_END {
+        execute::finish(spc);
+        spc.fetching = true;
+    } else if spc.micro() == U_WR && (spc.mode == MODE_SXI || spc.mode == MODE_DDM) {
+        // These write without having read.
+        execute::prepare(spc);
+    }
+}
+
+pub fn break_flags(psw: u8) -> u8 {
+    (psw | FLAG_B) & !crate::FLAG_I
+}

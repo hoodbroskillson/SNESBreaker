@@ -1,0 +1,212 @@
+//! What an instruction does with its operands, and at its end.
+#![dialect(Rust)]
+
+use crate::alu;
+use crate::decode::*;
+use crate::sequence::break_flags;
+use crate::{FLAG_C, FLAG_H, FLAG_I, FLAG_N, FLAG_P, FLAG_V, FLAG_Z, Spc};
+
+/// Runs as the destination has been read, so that `dat` holds what the write cycle will write.
+pub fn prepare(spc: &mut Spc) {
+    let op = spc.op;
+    // TSET1 and TCLR1 read twice; only the second read counts.
+    let first = spc.mode == MODE_TST && spc.step == 2;
+    if op < END_ALU {
+        memory_binary(spc, op);
+    } else if op < END_RMW && !first {
+        let value = spc.dat;
+        spc.dat = alu::modify(spc, op, value);
+    } else if op < END_STORE && op >= END_RMW {
+        spc.dat = match op {
+            OP_STX => spc.x,
+            OP_STY => spc.y,
+            _ => spc.a,
+        };
+    } else if op == OP_INCW || op == OP_DECW || op == OP_STW {
+        word_low(spc, op);
+    }
+}
+
+/// The two-operand operations between places in memory. Those on A wait for `finish`.
+fn memory_binary(spc: &mut Spc, op: u8) {
+    let right = match spc.mode {
+        MODE_DD | MODE_DDC | MODE_DDM | MODE_XY | MODE_XYC => spc.src,
+        MODE_DIM | MODE_DIC => spc.op1,
+        _ => return,
+    };
+    let left = spc.dat;
+    spc.dat = alu::binary(spc, op, left, right);
+}
+
+/// The low byte of INCW and DECW is written before the high byte is read. `src` keeps the carry.
+fn word_low(spc: &mut Spc, op: u8) {
+    let old = spc.dat;
+    if op == OP_INCW {
+        spc.dat = old.wrapping_add(1);
+        spc.src = if old == 0xFF { 1 } else { 0 };
+    } else if op == OP_DECW {
+        spc.dat = old.wrapping_sub(1);
+        spc.src = if old == 0 { 0xFF } else { 0 };
+    } else {
+        spc.dat = spc.a;
+        spc.high = spc.y;
+    }
+}
+
+pub fn prepare_high(spc: &mut Spc) {
+    if spc.op == OP_INCW || spc.op == OP_DECW {
+        spc.high = spc.high.wrapping_add(spc.src);
+    }
+}
+
+pub fn pushed(spc: &Spc) -> u8 {
+    match spc.op {
+        OP_PUSHA => spc.a,
+        OP_PUSHX => spc.x,
+        OP_PUSHY => spc.y,
+        _ => spc.psw,
+    }
+}
+
+pub fn branch_taken(spc: &Spc) -> bool {
+    match spc.op {
+        OP_BPL => !spc.flag(FLAG_N),
+        OP_BMI => spc.flag(FLAG_N),
+        OP_BVC => !spc.flag(FLAG_V),
+        OP_BVS => spc.flag(FLAG_V),
+        OP_BCC => !spc.flag(FLAG_C),
+        OP_BCS => spc.flag(FLAG_C),
+        OP_BNE => !spc.flag(FLAG_Z),
+        OP_BEQ => spc.flag(FLAG_Z),
+        OP_BBS => (spc.dat & alu::opcode_bit(spc)) != 0,
+        OP_BBC => (spc.dat & alu::opcode_bit(spc)) == 0,
+        OP_CBNE => spc.a != spc.dat,
+        OP_DBNZ => spc.dat != 0,
+        OP_DBNZY => spc.y != 1,
+        _ => true,
+    }
+}
+
+/// The end of an instruction.
+pub fn finish(spc: &mut Spc) {
+    let op = spc.op;
+    if op == OP_DBNZ || (op >= END_WORD && op < END_BRANCH) {
+        branch(spc);
+    } else if op < END_ALU {
+        accumulator(spc, op);
+    } else if op < END_RMW {
+        if spc.mode == MODE_IMP {
+            let value = spc.a;
+            spc.a = alu::modify(spc, op, value);
+        }
+    } else if op < END_STORE {
+        if op == OP_STXI {
+            spc.x = spc.x.wrapping_add(1);
+        }
+    } else if op < END_LOAD {
+        load(spc, op);
+    } else if op < END_BIT {
+        alu::carry_bit(spc, op);
+    } else if op < END_WORD {
+        alu::word(spc, op);
+    } else if op < END_JUMP {
+        jump(spc, op);
+    } else if op < END_STACK {
+        pull(spc, op);
+    } else {
+        other(spc, op);
+    }
+}
+
+fn branch(spc: &mut Spc) {
+    if branch_taken(spc) {
+        let offset = spc.op2 as u16;
+        let wide = if offset >= 0x80 { offset | 0xFF00 } else { offset };
+        spc.pc = spc.pc.wrapping_add(wide);
+    }
+    if spc.op == OP_DBNZY {
+        spc.y = spc.y.wrapping_sub(1);
+    }
+}
+
+fn accumulator(spc: &mut Spc, op: u8) {
+    let right = match spc.mode {
+        MODE_IMM => spc.op1,
+        MODE_DP | MODE_DPX | MODE_ABS | MODE_ABX | MODE_ABY | MODE_IX | MODE_IDX | MODE_IDY => spc.dat,
+        _ => return,
+    };
+    let left = spc.a;
+    spc.a = alu::binary(spc, op, left, right);
+}
+
+fn load(spc: &mut Spc, op: u8) {
+    let value = if spc.mode == MODE_IMM { spc.op1 } else { spc.dat };
+    match op {
+        OP_MOVA => spc.a = alu::logic(spc, value),
+        OP_MOVX => spc.x = alu::logic(spc, value),
+        OP_MOVY => spc.y = alu::logic(spc, value),
+        OP_LDXI => {
+            spc.a = alu::logic(spc, value);
+            spc.x = spc.x.wrapping_add(1);
+        }
+        OP_CMPX => alu::compare(spc, spc.x, value),
+        _ => alu::compare(spc, spc.y, value),
+    }
+}
+
+fn jump(spc: &mut Spc, op: u8) {
+    match op {
+        OP_JMP | OP_CALL => spc.pc = ((spc.op2 as u16) << 8) | (spc.op1 as u16),
+        OP_PCALL => spc.pc = 0xFF00 | (spc.op1 as u16),
+        OP_BRK => {
+            spc.pc = spc.ptr;
+            spc.psw = break_flags(spc.psw);
+        }
+        _ => spc.pc = spc.ptr,
+    }
+}
+
+fn pull(spc: &mut Spc, op: u8) {
+    match op {
+        OP_POPA => spc.a = spc.dat,
+        OP_POPX => spc.x = spc.dat,
+        OP_POPY => spc.y = spc.dat,
+        OP_POPP => spc.psw = spc.dat,
+        _ => {}
+    }
+}
+
+fn other(spc: &mut Spc, op: u8) {
+    match op {
+        OP_CLRP => spc.set_flag(FLAG_P, false),
+        OP_SETP => spc.set_flag(FLAG_P, true),
+        OP_CLRC => spc.set_flag(FLAG_C, false),
+        OP_SETC => spc.set_flag(FLAG_C, true),
+        OP_CLRV => spc.psw = spc.psw & !(FLAG_V | FLAG_H),
+        OP_NOTC => spc.psw = spc.psw ^ FLAG_C,
+        OP_EI => spc.set_flag(FLAG_I, true),
+        OP_DI => spc.set_flag(FLAG_I, false),
+        OP_DAA => alu::decimal_add(spc),
+        OP_DAS => alu::decimal_subtract(spc),
+        OP_XCN => spc.a = alu::logic(spc, spc.a.rotate_left(4)),
+        OP_MUL => alu::multiply(spc),
+        OP_DIV => alu::divide(spc),
+        _ => registers(spc, op),
+    }
+}
+
+fn registers(spc: &mut Spc, op: u8) {
+    match op {
+        OP_MOVXA => spc.x = alu::logic(spc, spc.a),
+        OP_MOVAX => spc.a = alu::logic(spc, spc.x),
+        OP_MOVXS => spc.x = alu::logic(spc, spc.sp),
+        OP_MOVSX => spc.sp = spc.x,
+        OP_MOVAY => spc.a = alu::logic(spc, spc.y),
+        OP_MOVYA => spc.y = alu::logic(spc, spc.a),
+        OP_INCX => spc.x = alu::logic(spc, spc.x.wrapping_add(1)),
+        OP_DECX => spc.x = alu::logic(spc, spc.x.wrapping_sub(1)),
+        OP_INCY => spc.y = alu::logic(spc, spc.y.wrapping_add(1)),
+        OP_DECY => spc.y = alu::logic(spc, spc.y.wrapping_sub(1)),
+        _ => {}
+    }
+}
