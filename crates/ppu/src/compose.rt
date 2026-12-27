@@ -1,0 +1,193 @@
+//! From layers to a colour: priorities, windows and colour math.
+#![dialect(Rust)]
+
+use crate::background::{self, CLEAR, Dot};
+use crate::mode7;
+use crate::{Ppu, Video};
+
+const SPRITES: usize = 4;
+const BACKDROP: usize = 5;
+
+/// Which layer lies in front, by mode: for each background its low and high priority, then the
+/// sprites' four. Larger is nearer. Row 8 is mode 1 with background 3 brought to the front, and row
+/// 9 is mode 7 with its second background.
+/// https://snes.nesdev.org/wiki/Backgrounds
+const RANK: [u8; 160] = [
+    8, 11, 7, 10, 2, 5, 1, 4, 3, 6, 9, 12, 0, 0, 0, 0,
+    6, 9, 5, 8, 1, 3, 0, 0, 2, 4, 7, 10, 0, 0, 0, 0,
+    3, 7, 1, 5, 0, 0, 0, 0, 2, 4, 6, 8, 0, 0, 0, 0,
+    3, 7, 1, 5, 0, 0, 0, 0, 2, 4, 6, 8, 0, 0, 0, 0,
+    3, 7, 1, 5, 0, 0, 0, 0, 2, 4, 6, 8, 0, 0, 0, 0,
+    3, 7, 1, 5, 0, 0, 0, 0, 2, 4, 6, 8, 0, 0, 0, 0,
+    2, 5, 0, 0, 0, 0, 0, 0, 1, 3, 4, 6, 0, 0, 0, 0,
+    2, 2, 0, 0, 0, 0, 0, 0, 1, 3, 4, 5, 0, 0, 0, 0,
+    5, 8, 4, 7, 1, 10, 0, 0, 2, 3, 6, 9, 0, 0, 0, 0,
+    3, 3, 1, 5, 0, 0, 0, 0, 2, 4, 6, 7, 0, 0, 0, 0,
+];
+
+fn rank_row(ppu: &Ppu) -> usize {
+    let mode = ppu.regs[5] & 7;
+    if mode == 1 && (ppu.regs[5] & 8) != 0 {
+        8
+    } else if mode == 7 && (ppu.regs[0x33] & 0x40) != 0 {
+        9
+    } else {
+        mode as usize
+    }
+}
+
+/// The front of one screen at a pixel.
+struct Front {
+    layer: usize,
+    colour: u16,
+    /// Sprites of palettes 0-3 take no part in colour math.
+    exempt: bool,
+}
+
+/// Whether `x` is inside a layer's window. `select` holds two bits for each of two windows.
+fn inside(ppu: &Ppu, x: u16, select: u8, logic: u8) -> bool {
+    let within = |low: usize| -> bool { x >= ppu.regs[low] as u16 && x <= ppu.regs[low + 1] as u16 };
+    let one = within(0x26) != ((select & 1) != 0);
+    let two = within(0x28) != ((select & 4) != 0);
+    let both = (select & 2) != 0 && (select & 8) != 0;
+    if both {
+        match logic & 3 {
+            0 => one || two,
+            1 => one && two,
+            2 => one != two,
+            _ => one == two,
+        }
+    } else if (select & 2) != 0 {
+        one
+    } else {
+        (select & 8) != 0 && two
+    }
+}
+
+/// The window of layer 0-3, the sprites (4) or colour math (5).
+fn windowed(ppu: &Ppu, layer: usize, x: u16) -> bool {
+    let select = ppu.regs[0x23 + ((layer & 7) >> 1)];
+    let half = if (layer & 1) != 0 { select >> 4 } else { select & 15 };
+    let logic = if layer < 4 {
+        ppu.regs[0x2A] >> (((layer & 3) * 2) as u32)
+    } else {
+        ppu.regs[0x2B] >> (((layer & 1) * 2) as u32)
+    };
+    inside(ppu, x, half, logic)
+}
+
+fn backdrop(ppu: &Ppu) -> Front {
+    Front { layer: BACKDROP, colour: ppu.cgram[0], exempt: false }
+}
+
+/// The colour of a dot. Direct colour takes it from the tile and leaves CGRAM out.
+fn colour(ppu: &Ppu, layer: usize, dot: &Dot) -> u16 {
+    let mode = ppu.regs[5] & 7;
+    let direct = (ppu.regs[0x30] & 1) != 0 && layer == 0 && (mode == 3 || mode == 4 || mode == 7);
+    if direct {
+        let n = dot.number;
+        let p = dot.palette;
+        let red = ((n & 7) << 2) | ((p & 1) << 1);
+        let green = ((n & 0x38) >> 1) | (p & 2);
+        let blue = ((n & 0xC0) >> 3) | (p & 4);
+        red | (green << 5) | (blue << 10)
+    } else {
+        ppu.cgram[(dot.base.wrapping_add(dot.number) & 255) as usize]
+    }
+}
+
+/// Finds the front layer of the main screen (`screen` 0) or the sub screen (1).
+fn front(ppu: &Ppu, sprites: u16, x: u16, screen: usize, right: bool) -> Front {
+    let shown = ppu.regs[0x2C + (screen & 1)];
+    let masked = ppu.regs[0x2E + (screen & 1)];
+    let row = rank_row(ppu) * 16;
+    let mode = ppu.regs[5] & 7;
+    let mut best = backdrop(ppu);
+    let mut best_rank = 0;
+    for layer in 0..4usize {
+        let bit = 1u8 << (layer as u32);
+        if (shown & bit) != 0 && !((masked & bit) != 0 && windowed(ppu, layer, x)) {
+            let dot = if mode == 7 { mode7::dot(ppu, layer, x) } else { background::dot(ppu, layer, x, right) };
+            let rank = RANK[(row + layer * 2 + (if dot.high { 1 } else { 0 })) % 160];
+            if dot.number != CLEAR.number && rank > best_rank {
+                best_rank = rank;
+                best = Front { layer, colour: colour(ppu, layer, &dot), exempt: false };
+            }
+        }
+    }
+    let covered = (masked & 0x10) != 0 && windowed(ppu, SPRITES, x);
+    if (shown & 0x10) != 0 && (sprites & 0xFF) != 0 && !covered {
+        let rank = RANK[(row + 8 + (((sprites >> 8) & 3) as usize)) % 160];
+        if rank > best_rank {
+            let index = sprites & 0xFF;
+            best = Front { layer: SPRITES, colour: ppu.cgram[index as usize], exempt: index < 192 };
+        }
+    }
+    best
+}
+
+/// Whether one of CGWSEL's two regions covers the pixel: never, outside, inside or always.
+fn region(ppu: &Ppu, choice: u8, x: u16) -> bool {
+    match choice & 3 {
+        0 => false,
+        1 => !windowed(ppu, BACKDROP, x),
+        2 => windowed(ppu, BACKDROP, x),
+        _ => true,
+    }
+}
+
+fn channel(one: u16, two: u16, shift: u32, subtract: bool, half: bool) -> u16 {
+    let left = ((one >> shift) & 31) as i32;
+    let right = ((two >> shift) & 31) as i32;
+    let mut sum = if subtract { left - right } else { left + right };
+    if sum < 0 {
+        sum = 0;
+    }
+    if half {
+        sum = sum >> 1;
+    }
+    let level: u16 = if sum > 31 { 31 } else { sum as u16 };
+    level << shift
+}
+
+/// Colour math between the main screen's front and the sub screen's, or the fixed colour.
+fn blend(ppu: &Ppu, main: &Front, sub: &Front, x: u16) -> u16 {
+    let select = ppu.regs[0x30];
+    let math = ppu.regs[0x31];
+    let black = region(ppu, select >> 6, x);
+    let colour = if black { 0 } else { main.colour };
+    let wanted = (math & (1u8 << ((main.layer & 7) as u32))) != 0;
+    if !wanted || main.exempt || region(ppu, select >> 4, x) {
+        return colour;
+    }
+    let from_sub = (select & 2) != 0;
+    let empty = from_sub && sub.layer == BACKDROP;
+    let other = if from_sub && !empty { sub.colour } else { ppu.fixed };
+    let half = (math & 0x40) != 0 && !black && !empty;
+    let subtract = (math & 0x80) != 0;
+    channel(colour, other, 0, subtract, half)
+        | channel(colour, other, 5, subtract, half)
+        | channel(colour, other, 10, subtract, half)
+}
+
+/// Draws one pixel, which is two dots of the output.
+pub fn pixel(ppu: &Ppu, video: &mut Video, x: u16) {
+    let row = (ppu.line.wrapping_sub(1) as usize) * 512 + (x as usize) * 2;
+    if ppu.forced_blank() {
+        video.put(row, 0);
+        video.put(row + 1, 0);
+        return;
+    }
+    let sprites = video.sprites[(x & 255) as usize];
+    let mode = ppu.regs[5] & 7;
+    let fine = mode == 5 || mode == 6;
+    let split = fine || (ppu.regs[0x33] & 8) != 0;
+    let main = front(ppu, sprites, x, 0, true);
+    let needs_sub = split || (ppu.regs[0x30] & 2) != 0;
+    let sub = if needs_sub { front(ppu, sprites, x, 1, false) } else { backdrop(ppu) };
+    let light = ((ppu.regs[0] & 15) as u32) << 15;
+    let shown = (blend(ppu, &main, &sub, x) as u32) | light;
+    video.put(row + 1, shown);
+    let left = if split { (blend(ppu, &sub, &main, x) as u32) | light } else { shown };
+    video.put(row, left);
+}

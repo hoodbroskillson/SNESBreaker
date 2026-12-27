@@ -96,3 +96,43 @@ impl<'a> Reader<'a> {
         !self.bad && self.pos == self.data.len()
     }
 }
+
+/// A memory chip. An address past its end reads as 0 and writes nothing, so no access can fail;
+/// callers mask addresses to the chip's size as its missing pins do.
+pub struct Bytes {
+    data: Vec<u8>,
+}
+
+impl Bytes {
+    pub fn new(size: usize, fill: u8) -> Bytes {
+        Bytes { data: vec![fill; size] }
+    }
+
+    pub fn from_vec(data: Vec<u8>) -> Bytes {
+        Bytes { data }
+    }
+
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    pub fn get(&self, at: usize) -> u8 {
+        if at < self.data.len() { self.data[at] } else { 0 }
+    }
+
+    pub fn set(&mut self, at: usize, value: u8) {
+        if at < self.data.len() {
+            self.data[at] = value;
+        }
+    }
+
+    pub fn save(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.data);
+    }
+
+    pub fn load(&mut self, from: &mut Reader) {
+        for i in 0..self.data.len() {
+            self.data[i] = from.u8();
+        }
+    }
+}

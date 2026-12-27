@@ -1,0 +1,167 @@
+//! Sprites: which ones a line has, and their pixels.
+#![dialect(Rust)]
+
+use crate::Ppu;
+
+/// One sprite's entry in OAM.
+struct Sprite {
+    /// 0-511, where 256 and up are left of the screen.
+    x: u16,
+    y: u8,
+    tile: u16,
+    palette: u16,
+    priority: u16,
+    flip_x: bool,
+    flip_y: bool,
+    large: bool,
+}
+
+fn sprite(ppu: &Ppu, number: u8) -> Sprite {
+    let at = ((number & 127) as usize) * 4;
+    let extra = ppu.oam[512 + ((number & 127) as usize) / 4] >> ((number & 3) * 2);
+    let flags = ppu.oam[at + 3];
+    Sprite {
+        x: (ppu.oam[at] as u16) | (((extra & 1) as u16) << 8),
+        y: ppu.oam[at + 1],
+        tile: (ppu.oam[at + 2] as u16) | (((flags & 1) as u16) << 8),
+        palette: ((flags >> 1) & 7) as u16,
+        priority: ((flags >> 4) & 3) as u16,
+        flip_x: (flags & 0x40) != 0,
+        flip_y: (flags & 0x80) != 0,
+        large: (extra & 2) != 0,
+    }
+}
+
+/// Width and height in pixels, by OBSEL's upper three bits: small, then large.
+const WIDTH: [u16; 16] = [8, 8, 8, 16, 16, 32, 16, 16, 16, 32, 64, 32, 64, 64, 32, 32];
+const HEIGHT: [u16; 16] = [8, 8, 8, 16, 16, 32, 32, 32, 16, 32, 64, 32, 64, 64, 64, 32];
+
+fn size(ppu: &Ppu, large: bool) -> (u16, u16) {
+    let at = ((ppu.regs[1] >> 5) as usize) + (if large { 8 } else { 0 });
+    let halved = (ppu.regs[0x33] & 2) != 0;
+    let height = HEIGHT[at & 15];
+    (WIDTH[at & 15], if halved { height >> 1 } else { height })
+}
+
+/// The row of the sprite that `line` crosses, if it does.
+fn row(ppu: &Ppu, sprite: &Sprite, line: u16) -> Option<u16> {
+    let (width, height) = size(ppu, sprite.large);
+    let row = line.wrapping_sub(1).wrapping_sub(sprite.y as u16) & 0xFF;
+    // Sprites wholly off the left edge do not count, but one at exactly -256 does.
+    let seen = sprite.x <= 256 || sprite.x + width > 512;
+    if row < height && seen { Some(row) } else { None }
+}
+
+/// The sprite that is looked at first, and so lies in front.
+fn first(ppu: &Ppu) -> u8 {
+    if (ppu.regs[3] & 0x80) != 0 { ((ppu.oam_reload >> 1) & 127) as u8 } else { 0 }
+}
+
+/// How many of the sprite's tiles are on the screen, of `width` pixels from `x`.
+fn tiles_seen(x: u16, width: u16) -> u16 {
+    let mut seen = 0;
+    for i in 0..8u16 {
+        let left = (x + i * 8) & 511;
+        if i * 8 < width && (left < 256 || left > 504 || x == 256) {
+            seen += 1;
+        }
+    }
+    seen
+}
+
+/// Whether a line has more than 32 sprites, and more than 34 of their tiles.
+pub fn overflow(ppu: &Ppu, line: u16) -> (bool, bool) {
+    let mut sprites = 0u16;
+    let mut tiles = 0u16;
+    let start = first(ppu);
+    for i in 0..128u8 {
+        let it = sprite(ppu, start.wrapping_add(i) & 127);
+        if row(ppu, &it, line).is_some() {
+            sprites = sprites.wrapping_add(1);
+            if sprites <= 32 {
+                let (width, _) = size(ppu, it.large);
+                tiles = tiles.wrapping_add(tiles_seen(it.x, width));
+            }
+        }
+    }
+    (sprites > 32, tiles > 34)
+}
+
+/// The sprites' pixels on a line: colour number 1-255 in the low byte, priority in bits 8-9.
+/// Up to 32 sprites are found from the front; their tiles are fetched from the back, 34 at most,
+/// so that what is lost is in front.
+pub fn line(ppu: &Ppu, line: u16) -> [u16; 256] {
+    let mut out = [0u16; 256];
+    let mut found = [0u8; 32];
+    let mut count = 0usize;
+    let start = first(ppu);
+    for i in 0..128u8 {
+        let number = start.wrapping_add(i) & 127;
+        if count < 32 && row(ppu, &sprite(ppu, number), line).is_some() {
+            found[count] = number;
+            count += 1;
+        }
+    }
+    let mut left = 34u16;
+    for i in 0..32usize {
+        if i < count {
+            let it = sprite(ppu, found[(count - 1 - i) & 31]);
+            if let Some(at) = row(ppu, &it, line) {
+                left = draw(ppu, &it, at, left, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// Draws one sprite's row, and returns how many tiles may still be fetched.
+fn draw(ppu: &Ppu, it: &Sprite, row: u16, budget: u16, out: &mut [u16; 256]) -> u16 {
+    let (width, height) = size(ppu, it.large);
+    let halved = (ppu.regs[0x33] & 2) != 0;
+    let mut y = row;
+    if halved {
+        y = (row << 1) | (if ppu.field { 1 } else { 0 });
+    }
+    if it.flip_y {
+        // Tall sprites flip each square half by itself.
+        let full = if halved { height << 1 } else { height };
+        y = if full > width && width > 0 { flip_half(y, width) } else { full.wrapping_sub(1).wrapping_sub(y) };
+    }
+    let mut left = budget;
+    for i in 0..8u16 {
+        let x = (it.x + i * 8) & 511;
+        if i * 8 < width && left > 0 && (x < 256 || x > 504) {
+            left -= 1;
+            let column = if it.flip_x { (width >> 3).wrapping_sub(1).wrapping_sub(i) } else { i };
+            tile(ppu, it, x, column, y, out);
+        }
+    }
+    left
+}
+
+fn flip_half(y: u16, width: u16) -> u16 {
+    let inside = width.wrapping_sub(1);
+    (y & !inside) | (inside.wrapping_sub(y & inside) & inside)
+}
+
+fn tile(ppu: &Ppu, it: &Sprite, x: u16, column: u16, y: u16, out: &mut [u16; 256]) {
+    // Tiles are laid out sixteen to a row, and wrap within it.
+    let across = (it.tile.wrapping_add(column)) & 15;
+    let down = ((it.tile >> 4).wrapping_add(y >> 3)) & 15;
+    let mut base = ((ppu.regs[1] & 7) as u16) << 13;
+    if (it.tile & 0x100) != 0 {
+        base = base.wrapping_add((((ppu.regs[1] >> 3) & 3) as u16 + 1) << 12);
+    }
+    let at = base.wrapping_add(((down << 4) | across) << 4).wrapping_add(y & 7);
+    let low = ppu.word(at);
+    let high = ppu.word(at.wrapping_add(8));
+    for i in 0..8u16 {
+        let bit = (if it.flip_x { i } else { 7 - i }) as u32;
+        let colour = ((low >> bit) & 1) | (((low >> (bit + 8)) & 1) << 1)
+            | (((high >> bit) & 1) << 2) | (((high >> (bit + 8)) & 1) << 3);
+        let to = (x + i) & 511;
+        if colour != 0 && to < 256 {
+            out[to as usize] = 128 + it.palette * 16 + colour + (it.priority << 8);
+        }
+    }
+}

@@ -1,0 +1,214 @@
+//! The S-DSP: eight voices, noise and echo, one 32 kHz sample at a time.
+//!
+//! The chip spreads a sample over 32 SPC700 cycles. Here a sample happens at once, so what a
+//! program sees of ENVX, OUTX, ENDX and the echo buffer can be up to 31 cycles early: UNPINNED.
+#![dialect(Rust)]
+
+use crate::voice::{Setup, Voice, clamp, due};
+use codec::Bytes;
+
+const FLG: usize = 0x6C;
+const ENDX: usize = 0x7C;
+
+pub struct Dsp {
+    pub registers: [u8; 128],
+    pub voices: [Voice; 8],
+    pub counter: u16,
+    pub noise: i16,
+    /// Key on and off are looked at in every other sample.
+    pub odd: bool,
+    pub key_on: u8,
+    pub history: [i16; 16],
+    pub taken: u8,
+    pub echo_at: u16,
+    pub echo_length: u16,
+}
+
+/// The two DAC inputs of one sample.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sample {
+    pub left: i16,
+    pub right: i16,
+}
+
+fn signed(value: u8) -> i32 {
+    (value as i8) as i32
+}
+
+impl Dsp {
+    pub fn new() -> Dsp {
+        let mut registers = [0u8; 128];
+        registers[FLG] = 0xE0;
+        Dsp {
+            registers,
+            voices: [Voice::new(); 8],
+            counter: 0,
+            noise: 0x4000,
+            odd: true,
+            key_on: 0,
+            history: [0; 16],
+            taken: 0,
+            echo_at: 0,
+            echo_length: 0,
+        }
+    }
+
+    pub fn read(&self, at: u8) -> u8 {
+        self.registers[(at & 0x7F) as usize]
+    }
+
+    /// Only the lower half of the register addresses can be written.
+    pub fn write(&mut self, at: u8, data: u8) {
+        if at < 0x80 {
+            let index = (at & 0x7F) as usize;
+            self.registers[index] = data;
+            if index == 0x4C {
+                self.key_on = data;
+            } else if index == ENDX {
+                self.registers[ENDX] = 0;
+            }
+        }
+    }
+
+    fn voice_register(&self, voice: usize, at: usize) -> u8 {
+        self.registers[(voice & 7) * 16 + (at & 15)]
+    }
+
+    pub fn sample(&mut self, ram: &mut Bytes) -> Sample {
+        self.odd = !self.odd;
+        self.counter = if self.counter == 0 { 0x77FF } else { self.counter.wrapping_sub(1) };
+        if due(self.counter, self.registers[FLG] & 31) {
+            let n = self.noise as u16;
+            let bit = ((n << 13) ^ (n << 14)) & 0x4000;
+            self.noise = (bit ^ ((n & 0x7FFF) >> 1)) as i16;
+        }
+        let mut dry = [0i32; 2];
+        let mut wet = [0i32; 2];
+        for i in 0..8 {
+            self.voice(i, ram);
+            self.mix(i, &mut dry, &mut wet);
+        }
+        if self.odd {
+            self.key_on = 0;
+        }
+        self.echo(ram, dry, wet)
+    }
+
+    fn setup(&self, i: usize, ram: &Bytes) -> Setup {
+        let bit = 1u8 << ((i & 7) as u32);
+        let source = self.voice_register(i, 4) as u16;
+        let entry = ((self.registers[0x5D] as u16) << 8).wrapping_add(source * 4);
+        let word = |at: u16| -> u16 {
+            (ram.get(at as usize) as u16) | ((ram.get(at.wrapping_add(1) as usize) as u16) << 8)
+        };
+        Setup {
+            pitch: self.pitch(i),
+            start: word(entry),
+            again: word(entry.wrapping_add(2)),
+            adsr1: self.voice_register(i, 5),
+            adsr2: self.voice_register(i, 6),
+            gain: self.voice_register(i, 7),
+            noise: if (self.registers[0x3D] & bit) != 0 { Some(self.noise) } else { None },
+            silence: (self.registers[FLG] & 0x80) != 0,
+            key_on: self.odd && (self.key_on & bit) != 0,
+            key_off: self.odd && (self.registers[0x5C] & bit) != 0,
+            counter: self.counter,
+        }
+    }
+
+    /// A voice's pitch, bent by the output of the voice before it if PMON says so.
+    fn pitch(&self, i: usize) -> u16 {
+        let low = self.voice_register(i, 2) as i32;
+        let high = (self.voice_register(i, 3) & 0x3F) as i32;
+        let pitch = low | (high << 8);
+        if i > 0 && (self.registers[0x2D] & (1u8 << ((i & 7) as u32))) != 0 {
+            let before = (self.voices[(i - 1) & 7].output as i32) >> 5;
+            let bent = pitch.wrapping_add(before.wrapping_mul(pitch) >> 10);
+            if bent < 0 { 0 } else if bent > 0x7FFF { 0x7FFF } else { bent as u16 }
+        } else {
+            pitch as u16
+        }
+    }
+
+    fn voice(&mut self, i: usize, ram: &Bytes) {
+        let n = i & 7;
+        let setup = self.setup(n, ram);
+        let bit = 1u8 << (n as u32);
+        let mut voice = self.voices[n];
+        let wrapped = voice.run(&setup, ram);
+        self.voices[n] = voice;
+        if wrapped {
+            self.registers[ENDX] = self.registers[ENDX] | bit;
+        }
+        if setup.key_on {
+            self.registers[ENDX] = self.registers[ENDX] & !bit;
+        }
+        self.registers[n * 16 + 8] = ((voice.envelope >> 4) & 0x7F) as u8;
+        self.registers[n * 16 + 9] = ((voice.output >> 8) & 0xFF) as u8;
+    }
+
+    fn mix(&self, i: usize, dry: &mut [i32; 2], wet: &mut [i32; 2]) {
+        let output = self.voices[i & 7].output as i32;
+        let echo = (self.registers[0x4D] & (1u8 << ((i & 7) as u32))) != 0;
+        for side in 0..2 {
+            let part = output.wrapping_mul(signed(self.voice_register(i, side))) >> 7;
+            dry[side] = clamp(dry[side].wrapping_add(part));
+            if echo {
+                wet[side] = clamp(wet[side].wrapping_add(part));
+            }
+        }
+    }
+
+    /// The echo: a FIR filter over what the buffer held, mixed out and fed back.
+    fn echo(&mut self, ram: &mut Bytes, dry: [i32; 2], wet: [i32; 2]) -> Sample {
+        let base = ((self.registers[0x6D] as u16) << 8).wrapping_add(self.echo_at);
+        self.taken = (self.taken + 1) & 7;
+        let mut out = [0i16; 2];
+        for side in 0..2 {
+            let at = base.wrapping_add((side as u16) * 2);
+            let low = ram.get(at as usize) as u16;
+            let stored = (low | ((ram.get(at.wrapping_add(1) as usize) as u16) << 8)) as i16;
+            self.history[((self.taken & 7) as usize) * 2 + side] = stored >> 1;
+            let filtered = self.filtered(side);
+            let main = dry[side].wrapping_mul(signed(self.registers[side * 16 + 0x0C])) >> 7;
+            let echo = filtered.wrapping_mul(signed(self.registers[side * 16 + 0x2C])) >> 7;
+            out[side] = clamp(main.wrapping_add(echo)) as i16;
+            let back = filtered.wrapping_mul(signed(self.registers[0x0D])) >> 7;
+            let written = (clamp(wet[side].wrapping_add(back)) & !1) as u16;
+            if (self.registers[FLG] & 0x20) == 0 {
+                ram.set(at as usize, (written & 0xFF) as u8);
+                ram.set(at.wrapping_add(1) as usize, (written >> 8) as u8);
+            }
+        }
+        self.move_echo();
+        if (self.registers[FLG] & 0x40) != 0 {
+            return Sample { left: 0, right: 0 };
+        }
+        Sample { left: out[0], right: out[1] }
+    }
+
+    fn filtered(&self, side: usize) -> i32 {
+        let mut sum: i32 = 0;
+        for tap in 0..8 {
+            let at = ((self.taken as usize) + 1 + tap) & 7;
+            let factor = signed(self.registers[(tap & 7) * 16 + 15]);
+            let part = (self.history[at * 2 + (side & 1)] as i32).wrapping_mul(factor) >> 6;
+            sum = sum.wrapping_add(part);
+            if tap < 7 {
+                sum = (sum as i16) as i32;
+            }
+        }
+        clamp(sum) & !1
+    }
+
+    /// EDL takes effect only as the buffer starts over.
+    fn move_echo(&mut self) {
+        if self.echo_at == 0 {
+            self.echo_length = ((self.registers[0x7D] & 15) as u16) << 11;
+        }
+        self.echo_at = self.echo_at.wrapping_add(4);
+        if self.echo_at >= self.echo_length {
+            self.echo_at = 0;
+        }
+    }
+}

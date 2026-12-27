@@ -1,0 +1,157 @@
+//! The two address buses: who answers where, and how long it takes.
+#![dialect(Rust)]
+
+use crate::{Output, Snes};
+
+/// True for the banks whose lower half holds WRAM's start and the registers.
+fn system_bank(addr: u32) -> bool {
+    (addr & 0x400000) == 0
+}
+
+/// Where in WRAM an address leads, if it does.
+fn wram_place(addr: u32) -> Option<usize> {
+    if (addr & 0xFE0000) == 0x7E0000 {
+        Some((addr & 0x1FFFF) as usize)
+    } else if system_bank(addr) && (addr & 0xFFFF) < 0x2000 {
+        Some((addr & 0x1FFF) as usize)
+    } else {
+        None
+    }
+}
+
+impl Snes {
+    /// A cycle's length in master clocks. https://snes.nesdev.org/wiki/Memory_map
+    pub fn length(&self, addr: u32) -> u8 {
+        let low = addr & 0xFFFF;
+        if !system_bank(addr) || low >= 0x8000 {
+            if (addr & 0x800000) != 0 && self.fast_rom { 6 } else { 8 }
+        } else if low < 0x2000 || low >= 0x6000 {
+            8
+        } else if low >= 0x4000 && low < 0x4200 {
+            12
+        } else {
+            6
+        }
+    }
+
+    pub fn read(&mut self, addr: u32, out: &mut Output) -> u8 {
+        let low = addr & 0xFFFF;
+        if system_bank(addr) && low >= 0x4000 && low < 0x4400 {
+            // The CPU's own registers do not drive the bus, so it keeps its byte.
+            return self.read_register(low as u16);
+        }
+        let data = self.fetch(addr, out);
+        self.mdr = data;
+        data
+    }
+
+    fn fetch(&mut self, addr: u32, out: &mut Output) -> u8 {
+        let low = addr & 0xFFFF;
+        if let Some(at) = wram_place(addr) {
+            self.wram.get(at)
+        } else if system_bank(addr) && low >= 0x2100 && low < 0x2200 {
+            self.read_b((low & 0xFF) as u8, out)
+        } else {
+            match self.cart.read(addr) {
+                Some(data) => data,
+                None => self.mdr,
+            }
+        }
+    }
+
+    pub fn write(&mut self, addr: u32, data: u8, out: &mut Output) {
+        self.mdr = data;
+        let low = addr & 0xFFFF;
+        if let Some(at) = wram_place(addr) {
+            self.wram.set(at, data);
+        } else if system_bank(addr) && low >= 0x2100 && low < 0x2200 {
+            self.write_b((low & 0xFF) as u8, data, out);
+        } else if system_bank(addr) && low >= 0x4000 && low < 0x4400 {
+            self.write_register(low as u16, data);
+        } else {
+            self.cart.write(addr, data);
+        }
+    }
+
+    fn next_wram(&mut self) -> usize {
+        let at = self.wram_at & 0x1FFFF;
+        self.wram_at = (at + 1) & 0x1FFFF;
+        at as usize
+    }
+
+    /// The B bus: $2100-$21FF.
+    pub fn read_b(&mut self, at: u8, out: &mut Output) -> u8 {
+        if at < 0x40 {
+            self.catch_up(out);
+            self.ppu.dot = self.dot();
+            if at == 0x37 {
+                if (self.wrio & 0x80) != 0 {
+                    self.ppu.latch_counters();
+                }
+                return self.mdr;
+            }
+            match self.ppu.read(at) {
+                Some(data) => data,
+                None => self.mdr,
+            }
+        } else if at < 0x80 {
+            self.apu.to_cpu[(at & 3) as usize]
+        } else if at == 0x80 {
+            let place = self.next_wram();
+            self.wram.get(place)
+        } else {
+            self.mdr
+        }
+    }
+
+    pub fn write_b(&mut self, at: u8, data: u8, out: &mut Output) {
+        if at < 0x34 {
+            self.catch_up(out);
+            self.ppu.write(at, data);
+        } else if at >= 0x40 && at < 0x80 {
+            self.apu.to_apu[(at & 3) as usize] = data;
+        } else {
+            match at {
+                0x80 => {
+                    let place = self.next_wram();
+                    self.wram.set(place, data);
+                }
+                0x81 => self.wram_at = (self.wram_at & 0x1FF00) | (data as u32),
+                0x82 => self.wram_at = (self.wram_at & 0x100FF) | ((data as u32) << 8),
+                0x83 => self.wram_at = (self.wram_at & 0x0FFFF) | (((data & 1) as u32) << 16),
+                _ => {}
+            }
+        }
+    }
+
+    /// DMA cannot reach the registers through the A bus.
+    fn reachable(addr: u32) -> bool {
+        let low = addr & 0xFFFF;
+        !system_bank(addr)
+            || !((low >= 0x2100 && low < 0x2200) || (low >= 0x4000 && low < 0x4400))
+    }
+
+    /// One byte between the buses. WRAM cannot be on both ends.
+    pub fn transfer(&mut self, a: u32, b: u8, to_a: bool, out: &mut Output) {
+        let twice = b == 0x80 && wram_place(a).is_some();
+        if to_a {
+            let data = if twice { self.mdr } else { self.read_b(b, out) };
+            self.mdr = data;
+            if Snes::reachable(a) {
+                self.write(a, data, out);
+            }
+        } else {
+            let data = self.read_a(a, out);
+            if !twice {
+                self.write_b(b, data, out);
+            }
+        }
+    }
+
+    pub fn read_a(&mut self, a: u32, out: &mut Output) -> u8 {
+        if Snes::reachable(a) {
+            self.mdr = self.fetch(a, out);
+        }
+        self.mdr
+    }
+}

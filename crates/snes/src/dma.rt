@@ -1,0 +1,297 @@
+//! DMA and HDMA: eight channels between the A bus and the B bus, 8 master clocks a byte.
+//!
+//! Reference: https://snes.nesdev.org/wiki/DMA_registers
+#![dialect(Rust)]
+
+use crate::{Output, Snes};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Channel {
+    pub control: u8,
+    pub b: u8,
+    pub a: u16,
+    pub bank: u8,
+    /// DMA's count, or HDMA's indirect address.
+    pub count: u16,
+    pub indirect_bank: u8,
+    pub table: u16,
+    pub line: u8,
+    pub unused: u8,
+    /// HDMA: the table has ended, and whether this line moves anything.
+    pub ended: bool,
+    pub moves: bool,
+}
+
+/// Which B-bus address each byte of a unit goes to, by transfer mode.
+const PLACE: [u8; 32] = [
+    0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 2, 3, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1,
+];
+const UNIT: [u8; 8] = [1, 2, 2, 4, 4, 4, 2, 4];
+
+impl Channel {
+    /// Power on leaves ones everywhere.
+    pub fn new() -> Channel {
+        Channel {
+            control: 0xFF,
+            b: 0xFF,
+            a: 0xFFFF,
+            bank: 0xFF,
+            count: 0xFFFF,
+            indirect_bank: 0xFF,
+            table: 0xFFFF,
+            line: 0xFF,
+            unused: 0xFF,
+            ended: true,
+            moves: false,
+        }
+    }
+
+    fn target(&self, index: u8) -> u8 {
+        let at = ((self.control & 7) as usize) * 4 + ((index & 3) as usize);
+        self.b.wrapping_add(PLACE[at])
+    }
+
+    fn indirect(&self) -> bool {
+        (self.control & 0x40) != 0
+    }
+
+    fn to_a(&self) -> bool {
+        (self.control & 0x80) != 0
+    }
+}
+
+fn long(bank: u8, at: u16) -> u32 {
+    ((bank as u32) << 16) | (at as u32)
+}
+
+/// The number of the lowest set bit.
+fn lowest(bits: u8) -> usize {
+    let mut found: usize = 7;
+    for i in 0..8usize {
+        let at = 7 - i;
+        if (bits & (1u8 << (at as u32))) != 0 {
+            found = at;
+        }
+    }
+    found
+}
+
+impl Snes {
+    pub fn read_channel(&self, at: u16) -> u8 {
+        let c = self.channels[((at >> 4) & 7) as usize];
+        match at & 15 {
+            0 => c.control,
+            1 => c.b,
+            2 => (c.a & 0xFF) as u8,
+            3 => (c.a >> 8) as u8,
+            4 => c.bank,
+            5 => (c.count & 0xFF) as u8,
+            6 => (c.count >> 8) as u8,
+            7 => c.indirect_bank,
+            8 => (c.table & 0xFF) as u8,
+            9 => (c.table >> 8) as u8,
+            10 => c.line,
+            11 | 15 => c.unused,
+            _ => self.mdr,
+        }
+    }
+
+    pub fn write_channel(&mut self, at: u16, data: u8) {
+        let i = ((at >> 4) & 7) as usize;
+        let mut c = self.channels[i];
+        let wide = data as u16;
+        match at & 15 {
+            0 => c.control = data,
+            1 => c.b = data,
+            2 => c.a = (c.a & 0xFF00) | wide,
+            3 => c.a = (c.a & 0xFF) | (wide << 8),
+            4 => c.bank = data,
+            5 => c.count = (c.count & 0xFF00) | wide,
+            6 => c.count = (c.count & 0xFF) | (wide << 8),
+            7 => c.indirect_bank = data,
+            8 => c.table = (c.table & 0xFF00) | wide,
+            9 => c.table = (c.table & 0xFF) | (wide << 8),
+            10 => c.line = data,
+            11 | 15 => c.unused = data,
+            _ => {}
+        }
+        self.channels[i] = c;
+    }
+
+    /// Waits for the 8-clock grid that all DMA keeps to.
+    fn align(&mut self, out: &mut Output) {
+        let past = (self.clock & 7) as u8;
+        self.advance((8 - past) & 0xFE, out);
+    }
+
+    /// Falls back into step with the CPU.
+    fn realign(&mut self, out: &mut Output) {
+        let length = if self.last_length == 0 { 6 } else { self.last_length };
+        let past = (self.dma_clocks % (length as u32)) as u8;
+        self.advance(length.wrapping_sub(past) & 0xFE, out);
+    }
+
+    /// One step of DMA: its start, a channel's start, one byte, or its end.
+    pub fn step_dma(&mut self, out: &mut Output) {
+        if !self.dma_running {
+            self.dma_running = true;
+            self.dma_begun = false;
+            self.dma_clocks = 0;
+            self.align(out);
+            self.advance(8, out);
+            return;
+        }
+        let i = lowest(self.dma_on) & 7;
+        if !self.dma_begun {
+            self.dma_begun = true;
+            self.dma_index = 0;
+            self.advance(8, out);
+            return;
+        }
+        let c = self.channels[i];
+        self.advance(8, out);
+        self.transfer(long(c.bank, c.a), c.target(self.dma_index), c.to_a(), out);
+        self.dma_index = (self.dma_index + 1) & 3;
+        let step = match (c.control >> 3) & 3 {
+            0 => 1,
+            2 => 0xFFFF,
+            _ => 0,
+        };
+        self.channels[i].a = c.a.wrapping_add(step);
+        self.channels[i].count = c.count.wrapping_sub(1);
+        if self.channels[i].count == 0 {
+            self.dma_on = self.dma_on & !(1u8 << (i as u32));
+            self.dma_begun = false;
+            if self.dma_on == 0 {
+                self.dma_running = false;
+                self.realign(out);
+            }
+        }
+    }
+
+    /// At the top of the frame every channel in use starts its table over.
+    pub fn set_up_hdma(&mut self, out: &mut Output) {
+        for i in 0..8 {
+            self.channels[i].ended = false;
+            self.channels[i].moves = false;
+        }
+        if self.hdma_on == 0 {
+            return;
+        }
+        let alone = self.begin_hdma(out);
+        for i in 0..8usize {
+            if (self.hdma_on & (1u8 << (i as u32))) != 0 {
+                self.stop_dma(i);
+                self.channels[i].table = self.channels[i].a;
+                self.channels[i].line = 0;
+                self.next_entry(i, out);
+            }
+        }
+        if alone {
+            self.realign(out);
+        }
+    }
+
+    /// Returns true if HDMA interrupts the CPU itself, and not a DMA.
+    fn begin_hdma(&mut self, out: &mut Output) -> bool {
+        let alone = !self.dma_running;
+        if alone {
+            self.dma_clocks = 0;
+            self.align(out);
+        }
+        self.advance(8, out);
+        alone
+    }
+
+    /// HDMA ends a DMA that runs on the same channel.
+    fn stop_dma(&mut self, i: usize) {
+        let bit = 1u8 << ((i & 7) as u32);
+        if (self.dma_on & bit) != 0 {
+            if lowest(self.dma_on) == i {
+                self.dma_begun = false;
+            }
+            self.dma_on = self.dma_on & !bit;
+            if self.dma_on == 0 {
+                self.dma_running = false;
+            }
+        }
+    }
+
+    fn table_byte(&mut self, i: usize, out: &mut Output) -> u8 {
+        self.advance(8, out);
+        let c = self.channels[i & 7];
+        self.channels[i & 7].table = c.table.wrapping_add(1);
+        self.read_a(long(c.bank, c.table), out)
+    }
+
+    /// Reads the table's next entry once the lines of the last one have passed.
+    fn next_entry(&mut self, i: usize, out: &mut Output) {
+        let n = i & 7;
+        if (self.channels[n].line & 0x7F) != 0 {
+            // The byte is fetched all the same.
+            self.advance(8, out);
+            return;
+        }
+        let line = self.table_byte(n, out);
+        self.channels[n].line = line;
+        self.channels[n].ended = line == 0;
+        self.channels[n].moves = line != 0;
+        if self.channels[n].indirect() {
+            let first = self.table_byte(n, out) as u16;
+            let second = self.table_byte(n, out) as u16;
+            self.channels[n].count = first | (second << 8);
+        }
+    }
+
+    fn active(&self, i: usize) -> bool {
+        (self.hdma_on & (1u8 << ((i & 7) as u32))) != 0 && !self.channels[i & 7].ended
+    }
+
+    /// One line's HDMA: every channel's bytes, then every channel's table.
+    pub fn run_hdma(&mut self, out: &mut Output) {
+        let mut any = false;
+        for i in 0..8usize {
+            any = any || self.active(i);
+        }
+        if !any {
+            return;
+        }
+        let alone = self.begin_hdma(out);
+        for i in 0..8usize {
+            if self.active(i) {
+                self.stop_dma(i);
+                if self.channels[i].moves {
+                    self.move_unit(i, out);
+                }
+            }
+        }
+        for i in 0..8usize {
+            if self.active(i) {
+                let line = self.channels[i].line.wrapping_sub(1);
+                self.channels[i].line = line;
+                self.channels[i].moves = (line & 0x80) != 0;
+                self.next_entry(i, out);
+            }
+        }
+        if alone {
+            self.realign(out);
+        }
+    }
+
+    fn move_unit(&mut self, i: usize, out: &mut Output) {
+        let n = i & 7;
+        let unit = UNIT[(self.channels[n].control & 7) as usize];
+        for index in 0..unit {
+            let c = self.channels[n];
+            let a = if c.indirect() {
+                self.channels[n].count = c.count.wrapping_add(1);
+                long(c.indirect_bank, c.count)
+            } else {
+                self.channels[n].table = c.table.wrapping_add(1);
+                long(c.bank, c.table)
+            };
+            self.advance(8, out);
+            self.transfer(a, c.target(index), c.to_a(), out);
+        }
+    }
+}

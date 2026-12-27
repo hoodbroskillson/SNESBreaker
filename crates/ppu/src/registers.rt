@@ -1,0 +1,261 @@
+//! The 64 registers at $2100-$213F.
+#![dialect(Rust)]
+
+use crate::Ppu;
+
+fn paired(high: u8, low: u8) -> u16 {
+    ((high as u16) << 8) | (low as u16)
+}
+
+impl Ppu {
+    /// Writes `$2100 + at`, for `at` below $34.
+    pub fn write(&mut self, at: u8, data: u8) {
+        let index = (at & 0x3F) as usize;
+        if at == 0x06 && self.regs[index] != data {
+            self.mosaic_line = self.line;
+        }
+        self.regs[index] = data;
+        match at {
+            0x02 | 0x03 => self.set_oam_address(),
+            0x04 => self.write_oam(data),
+            0x07 | 0x08 | 0x09 | 0x0A => self.layers[((at - 7) & 3) as usize].map = data,
+            0x0B => {
+                self.layers[0].tiles = data & 15;
+                self.layers[1].tiles = data >> 4;
+            }
+            0x0C => {
+                self.layers[2].tiles = data & 15;
+                self.layers[3].tiles = data >> 4;
+            }
+            0x0D | 0x0E | 0x0F | 0x10 | 0x11 | 0x12 | 0x13 | 0x14 => self.write_scroll(at, data),
+            0x16 => {
+                self.vram_at = (self.vram_at & 0xFF00) | (data as u16);
+                self.vram_latch = self.word(self.vram_address());
+            }
+            0x17 => {
+                self.vram_at = (self.vram_at & 0x00FF) | ((data as u16) << 8);
+                self.vram_latch = self.word(self.vram_address());
+            }
+            0x18 | 0x19 => self.write_vram(at == 0x19, data),
+            0x1A => self.matrix.select = data,
+            0x1B | 0x1C | 0x1D | 0x1E | 0x1F | 0x20 => self.write_matrix(at, data),
+            0x21 => {
+                self.cgram_at = data;
+                self.cgram_second = false;
+            }
+            0x22 => self.write_cgram(data),
+            0x32 => self.write_fixed(data),
+            _ => {}
+        }
+    }
+
+    fn set_oam_address(&mut self) {
+        self.oam_reload = (((self.regs[3] & 1) as u16) << 8) | (self.regs[2] as u16);
+        self.oam_at = self.oam_reload << 1;
+    }
+
+    /// The table of 512 bytes takes whole words; the 32 bytes after it take single ones.
+    fn write_oam(&mut self, data: u8) {
+        let at = self.oam_at & 0x3FF;
+        if (at & 1) == 0 {
+            self.oam_latch = data;
+        }
+        if at >= 0x200 {
+            self.oam[(0x200 + (at & 0x1F)) as usize] = data;
+        } else if (at & 1) != 0 {
+            self.oam[(at & 0x1FE) as usize] = self.oam_latch;
+            self.oam[((at & 0x1FE) | 1) as usize] = data;
+        }
+        self.oam_at = (at + 1) & 0x3FF;
+    }
+
+    fn read_oam(&mut self) -> u8 {
+        let at = self.oam_at & 0x3FF;
+        self.oam_at = (at + 1) & 0x3FF;
+        if at >= 0x200 { self.oam[(0x200 + (at & 0x1F)) as usize] } else { self.oam[at as usize] }
+    }
+
+    /// Both scroll registers are written twice, through latches that all backgrounds share.
+    fn write_scroll(&mut self, at: u8, data: u8) {
+        let number = (((at - 0x0D) >> 1) & 3) as usize;
+        if at < 0x0F {
+            let value = paired(data, self.matrix.latch);
+            if at == 0x0D {
+                self.matrix.scroll_x = value;
+            } else {
+                self.matrix.scroll_y = value;
+            }
+            self.matrix.latch = data;
+        }
+        if (at & 1) != 0 {
+            let low = (self.scroll_latch & 0xF8) | (self.scroll_low & 7);
+            self.layers[number].x = paired(data, low) & 0x3FF;
+            self.scroll_low = data;
+        } else {
+            self.layers[number].y = paired(data, self.scroll_latch) & 0x3FF;
+        }
+        self.scroll_latch = data;
+    }
+
+    fn write_matrix(&mut self, at: u8, data: u8) {
+        let value = paired(data, self.matrix.latch);
+        self.matrix.latch = data;
+        match at {
+            0x1B => self.matrix.a = value as i16,
+            0x1C => self.matrix.b = value as i16,
+            0x1D => self.matrix.c = value as i16,
+            0x1E => self.matrix.d = value as i16,
+            0x1F => self.matrix.x = value,
+            _ => self.matrix.y = value,
+        }
+    }
+
+    /// VMAIN can turn the address's low bits round, so that a bitmap is written in order.
+    fn vram_address(&self) -> u16 {
+        let at = self.vram_at;
+        match (self.regs[0x15] >> 2) & 3 {
+            0 => at,
+            1 => (at & 0xFF00) | ((at & 0x001F) << 3) | ((at >> 5) & 7),
+            2 => (at & 0xFE00) | ((at & 0x003F) << 3) | ((at >> 6) & 7),
+            _ => (at & 0xFC00) | ((at & 0x007F) << 3) | ((at >> 7) & 7),
+        }
+    }
+
+    fn step_vram(&mut self, high: bool) {
+        let mode = self.regs[0x15];
+        if high == ((mode & 0x80) != 0) {
+            let by = match mode & 3 {
+                0 => 1,
+                1 => 32,
+                _ => 128,
+            };
+            self.vram_at = self.vram_at.wrapping_add(by);
+        }
+    }
+
+    fn write_vram(&mut self, high: bool, data: u8) {
+        if !self.drawing() {
+            let byte = ((self.vram_address() & 0x7FFF) as usize) * 2;
+            self.vram.set(if high { byte + 1 } else { byte }, data);
+        }
+        self.step_vram(high);
+    }
+
+    /// Reads come from a latch that is filled before the address steps.
+    fn read_vram(&mut self, high: bool) -> u8 {
+        let value = if high { (self.vram_latch >> 8) as u8 } else { (self.vram_latch & 0xFF) as u8 };
+        if high == ((self.regs[0x15] & 0x80) != 0) {
+            self.vram_latch = if self.drawing() { 0 } else { self.word(self.vram_address()) };
+            self.step_vram(high);
+        }
+        value
+    }
+
+    fn write_cgram(&mut self, data: u8) {
+        if self.cgram_second {
+            self.cgram[self.cgram_at as usize] = paired(data & 0x7F, self.cgram_latch);
+            self.cgram_at = self.cgram_at.wrapping_add(1);
+        } else {
+            self.cgram_latch = data;
+        }
+        self.cgram_second = !self.cgram_second;
+    }
+
+    fn read_cgram(&mut self) -> u8 {
+        let colour = self.cgram[self.cgram_at as usize];
+        self.cgram_second = !self.cgram_second;
+        if self.cgram_second {
+            (colour & 0xFF) as u8
+        } else {
+            self.cgram_at = self.cgram_at.wrapping_add(1);
+            ((colour >> 8) as u8) | (self.bus2 & 0x80)
+        }
+    }
+
+    fn write_fixed(&mut self, data: u8) {
+        let level = (data & 31) as u16;
+        if (data & 0x20) != 0 {
+            self.fixed = (self.fixed & 0x7FE0) | level;
+        }
+        if (data & 0x40) != 0 {
+            self.fixed = (self.fixed & 0x7C1F) | (level << 5);
+        }
+        if (data & 0x80) != 0 {
+            self.fixed = (self.fixed & 0x03FF) | (level << 10);
+        }
+    }
+
+    /// Notes the beam's position, for $213C and $213D.
+    pub fn latch_counters(&mut self) {
+        self.latched_h = self.dot;
+        self.latched_v = self.line;
+        self.latched = true;
+    }
+
+    /// M7A times the last byte written to M7B, 24 bits.
+    fn product(&self) -> u32 {
+        let b = (self.matrix.b >> 8) as i32;
+        ((self.matrix.a as i32).wrapping_mul(b)) as u32
+    }
+
+    /// Reads `$2100 + at`. `None` where neither chip answers, and the bus keeps its value.
+    pub fn read(&mut self, at: u8) -> Option<u8> {
+        match at {
+            0x34 | 0x35 | 0x36 | 0x38 | 0x39 | 0x3A | 0x3E => {
+                self.bus1 = self.read_first(at);
+                Some(self.bus1)
+            }
+            0x3B | 0x3C | 0x3D | 0x3F => {
+                self.bus2 = self.read_second(at);
+                Some(self.bus2)
+            }
+            // Write-only registers in these places give the first chip's latch.
+            0x04 | 0x05 | 0x06 | 0x08 | 0x09 | 0x0A | 0x14 | 0x15 | 0x16 | 0x18 | 0x19 | 0x1A
+            | 0x24 | 0x25 | 0x26 | 0x28 | 0x29 | 0x2A => Some(self.bus1),
+            _ => None,
+        }
+    }
+
+    fn read_first(&mut self, at: u8) -> u8 {
+        match at {
+            0x34 => (self.product() & 0xFF) as u8,
+            0x35 => ((self.product() >> 8) & 0xFF) as u8,
+            0x36 => ((self.product() >> 16) & 0xFF) as u8,
+            0x38 => self.read_oam(),
+            0x39 => self.read_vram(false),
+            0x3A => self.read_vram(true),
+            _ => {
+                let time = if self.time_over { 0x80 } else { 0 };
+                let range = if self.range_over { 0x40 } else { 0 };
+                time | range | (self.bus1 & 0x10) | 1
+            }
+        }
+    }
+
+    fn read_second(&mut self, at: u8) -> u8 {
+        match at {
+            0x3B => self.read_cgram(),
+            0x3C => {
+                self.h_second = !self.h_second;
+                self.counter_byte(self.latched_h, self.h_second)
+            }
+            0x3D => {
+                self.v_second = !self.v_second;
+                self.counter_byte(self.latched_v, self.v_second)
+            }
+            _ => {
+                let field = if self.field { 0x80 } else { 0 };
+                let latched = if self.latched { 0x40 } else { 0 };
+                let pal = if self.pal { 0x10 } else { 0 };
+                self.latched = false;
+                self.h_second = false;
+                self.v_second = false;
+                field | latched | (self.bus2 & 0x20) | pal | 3
+            }
+        }
+    }
+
+    fn counter_byte(&self, value: u16, first: bool) -> u8 {
+        if first { (value & 0xFF) as u8 } else { (((value >> 8) & 1) as u8) | (self.bus2 & 0xFE) }
+    }
+}

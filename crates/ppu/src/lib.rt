@@ -1,0 +1,240 @@
+//! The picture unit: S-PPU1 and S-PPU2 as one chip, with VRAM, OAM and CGRAM.
+//!
+//! The picture itself never feeds back into the machine. What does is small: the registers, the
+//! memories, the counters' latches and the two sprite overflow flags. So drawing takes `&self` and
+//! writes only to `Video`, which the host owns, and a search runs with no `Video` at all.
+//!
+//! References:
+//! - https://snes.nesdev.org/wiki/PPU_registers
+//! - https://snes.nesdev.org/wiki/Backgrounds , /Sprites , /Color_math , /Windows
+//! - https://problemkaputt.de/fullsnes.htm (SNES Picture Processing Unit)
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+mod background;
+mod compose;
+mod mode7;
+pub mod registers;
+mod sprites;
+pub mod state;
+
+use codec::Bytes;
+
+/// One background's registers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Layer {
+    /// BGnSC: where the tilemap is, and its size in the low two bits.
+    pub map: u8,
+    /// The upper four bits of the address of its tiles.
+    pub tiles: u8,
+    pub x: u16,
+    pub y: u16,
+}
+
+/// Mode 7's matrix, centre and scroll, all signed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Matrix {
+    pub a: i16,
+    pub b: i16,
+    pub c: i16,
+    pub d: i16,
+    pub x: u16,
+    pub y: u16,
+    pub scroll_x: u16,
+    pub scroll_y: u16,
+    pub latch: u8,
+    pub select: u8,
+}
+
+pub struct Ppu {
+    pub vram: Bytes,
+    pub oam: [u8; 544],
+    pub cgram: [u16; 256],
+    /// INIDISP, OBSEL and the other registers that are used just as they were written: $2100-$2133.
+    pub regs: [u8; 64],
+    pub layers: [Layer; 4],
+    pub matrix: Matrix,
+    pub scroll_latch: u8,
+    pub scroll_low: u8,
+    pub fixed: u16,
+
+    pub vram_at: u16,
+    pub vram_latch: u16,
+    pub oam_reload: u16,
+    pub oam_at: u16,
+    pub oam_latch: u8,
+    pub cgram_at: u8,
+    pub cgram_second: bool,
+    pub cgram_latch: u8,
+
+    /// The beam: line, position in dots, and field, as the console last told.
+    pub line: u16,
+    pub dot: u16,
+    pub field: bool,
+    pub latched_h: u16,
+    pub latched_v: u16,
+    pub latched: bool,
+    pub h_second: bool,
+    pub v_second: bool,
+    pub bus1: u8,
+    pub bus2: u8,
+
+    pub range_over: bool,
+    pub time_over: bool,
+    /// The first line of the mosaic's blocks.
+    pub mosaic_line: u16,
+    pub pal: bool,
+}
+
+/// One frame, for the host. 512 dots to a line, since the high-resolution modes have that many.
+pub struct Video {
+    /// Off for a search, which needs no picture: then nothing is drawn.
+    pub on: bool,
+    /// 512 x 240 colours: red in the low five bits, then green, blue, and the brightness in 15-18.
+    pub pixels: Vec<u32>,
+    /// The sprites of the line being drawn: colour index, or 0, and priority and palette.
+    sprites: [u16; 256],
+    /// How far the current line has been drawn.
+    done: u16,
+}
+
+impl Video {
+    pub fn new(on: bool) -> Video {
+        let size = if on { 512 * 240 } else { 0 };
+        Video { on, pixels: vec![0; size], sprites: [0; 256], done: 0 }
+    }
+
+    fn put(&mut self, at: usize, value: u32) {
+        if at < self.pixels.len() {
+            self.pixels[at] = value;
+        }
+    }
+}
+
+const LAYER: Layer = Layer { map: 0, tiles: 0, x: 0, y: 0 };
+
+impl Ppu {
+    pub fn power_on(vram: Bytes, pal: bool) -> Ppu {
+        let mut regs = [0u8; 64];
+        regs[0] = 0x80;
+        Ppu {
+            vram,
+            oam: [0; 544],
+            cgram: [0; 256],
+            regs,
+            layers: [LAYER; 4],
+            matrix: Matrix {
+                a: 0,
+                b: 0,
+                c: 0,
+                d: 0,
+                x: 0,
+                y: 0,
+                scroll_x: 0,
+                scroll_y: 0,
+                latch: 0,
+                select: 0,
+            },
+            scroll_latch: 0,
+            scroll_low: 0,
+            fixed: 0,
+            vram_at: 0,
+            vram_latch: 0,
+            oam_reload: 0,
+            oam_at: 0,
+            oam_latch: 0,
+            cgram_at: 0,
+            cgram_second: false,
+            cgram_latch: 0,
+            line: 0,
+            dot: 0,
+            field: false,
+            latched_h: 0,
+            latched_v: 0,
+            latched: false,
+            h_second: false,
+            v_second: false,
+            bus1: 0,
+            bus2: 0,
+            range_over: false,
+            time_over: false,
+            mosaic_line: 1,
+            pal,
+        }
+    }
+
+    /// RESET forces the screen blank and leaves the memories alone.
+    pub fn reset(&mut self) {
+        self.regs = [0; 64];
+        self.regs[0] = 0x80;
+    }
+
+    pub fn forced_blank(&self) -> bool {
+        (self.regs[0] & 0x80) != 0
+    }
+
+    /// The first line of vertical blank: 225, or 240 with overscan.
+    pub fn blank_line(&self) -> u16 {
+        if (self.regs[0x33] & 4) != 0 { 240 } else { 225 }
+    }
+
+    pub fn interlaced(&self) -> bool {
+        (self.regs[0x33] & 1) != 0
+    }
+
+    /// True while the picture is drawn, when the program cannot reach VRAM.
+    pub fn drawing(&self) -> bool {
+        !self.forced_blank() && self.line >= 1 && self.line < self.blank_line()
+    }
+
+    pub fn word(&self, at: u16) -> u16 {
+        let byte = ((at & 0x7FFF) as usize) * 2;
+        (self.vram.get(byte) as u16) | ((self.vram.get(byte + 1) as u16) << 8)
+    }
+
+    /// The console calls this as each line begins.
+    pub fn begin_line(&mut self, line: u16, field: bool) {
+        self.line = line;
+        self.field = field;
+        self.dot = 0;
+        if line == 0 {
+            self.range_over = false;
+            self.time_over = false;
+            self.mosaic_line = 1;
+        }
+        if line == self.blank_line() && !self.forced_blank() {
+            self.oam_at = self.oam_reload << 1;
+        }
+        if self.drawing() {
+            let (range, time) = sprites::overflow(self, line);
+            self.range_over = self.range_over || range;
+            self.time_over = self.time_over || time;
+        }
+    }
+
+    /// Starts drawing a line.
+    pub fn begin_drawing(&self, video: &mut Video) {
+        if video.on && self.line >= 1 && self.line < self.blank_line() {
+            video.done = 0;
+            video.sprites = sprites::line(self, self.line);
+        }
+    }
+
+    /// Draws the current line up to, and not including, the pixel `end`, with the registers as they
+    /// are. The console calls this before every register write, so a change takes effect at the dot
+    /// where it was made. The real chip fetches tiles some dots ahead: UNPINNED.
+    pub fn draw(&self, video: &mut Video, end: u16) {
+        if !video.on || self.line == 0 || self.line >= self.blank_line() {
+            return;
+        }
+        let first = video.done;
+        let last = if end > 256 { 256 } else { end };
+        if first < last {
+            for x in first..last {
+                compose::pixel(self, video, x);
+            }
+            video.done = last;
+        }
+    }
+}

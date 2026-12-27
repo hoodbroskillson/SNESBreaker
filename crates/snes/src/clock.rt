@@ -1,0 +1,177 @@
+//! The beam and everything that happens at a place on the screen.
+//!
+//! Positions are in master clocks from the start of a line; a dot is four of them.
+#![dialect(Rust)]
+
+use crate::{Output, Snes};
+
+/// Where in a line things happen.
+/// https://snes.nesdev.org/wiki/Timing ; the exact clocks are UNPINNED until test programs that
+/// measure them run here.
+const NMI_AT: u16 = 2;
+const HDMA_SETUP_AT: u16 = 20;
+const FIRST_DOT: u16 = 88;
+const PADS_AT: u16 = 130;
+const REFRESH_AT: u16 = 538;
+const BLANK_AT: u16 = 1096;
+const HDMA_AT: u16 = 1104;
+const DRAWN_AT: u16 = 1112;
+
+/// The sound unit gets `hz` parts of these for each master clock: the master clock's frequency,
+/// 945/44 MHz or 21,281,370 Hz, times 44 where that makes it whole.
+pub fn apu_share(pal: bool) -> u64 {
+    if pal { 21281370 } else { 945000000 }
+}
+
+impl Snes {
+    /// The line's length. One line in every second frame is a dot short on NTSC without interlace.
+    pub fn line_length(&self) -> u16 {
+        let interlaced = self.ppu.interlaced();
+        if !self.pal && !interlaced && self.field && self.v == 240 {
+            1360
+        } else if self.pal && interlaced && self.field && self.v == 311 {
+            1368
+        } else {
+            1364
+        }
+    }
+
+    fn lines(&self) -> u16 {
+        let whole = if self.pal { 312 } else { 262 };
+        if self.ppu.interlaced() && !self.field { whole + 1 } else { whole }
+    }
+
+    /// The dot, as the PPU counts: dots 323 and 327 are six clocks long on most lines.
+    pub fn dot(&self) -> u16 {
+        if self.line_length() == 1360 || self.h < 1292 {
+            self.h >> 2
+        } else if self.h < 1310 {
+            self.h.wrapping_sub(2) >> 2
+        } else {
+            self.h.wrapping_sub(4) >> 2
+        }
+    }
+
+    pub fn in_vblank(&self) -> bool {
+        self.v >= self.ppu.blank_line()
+    }
+
+    pub fn in_hblank(&self) -> bool {
+        self.h < 4 || self.h >= BLANK_AT
+    }
+
+    /// Lets `clocks` master clocks pass, for everything but the CPU.
+    pub fn advance(&mut self, clocks: u8, out: &mut Output) {
+        for _ in 0..(clocks >> 1) {
+            self.tick(out);
+        }
+        self.clock = self.clock.wrapping_add(clocks as u32);
+        self.dma_clocks = self.dma_clocks.wrapping_add(clocks as u32);
+        let share = apu_share(self.pal);
+        let per_clock = (self.apu_hz as u64).wrapping_mul(if self.pal { 1 } else { 44 });
+        self.apu_due = self.apu_due.wrapping_add(per_clock.wrapping_mul(clocks as u64));
+        // At most 40 clocks pass at once, which is less than three of the sound unit's cycles.
+        for _ in 0..3 {
+            if self.apu_due >= share {
+                self.apu_due = self.apu_due.wrapping_sub(share);
+                if let Some(sample) = self.apu.cycle() {
+                    out.sample = Some(sample);
+                }
+            }
+        }
+    }
+
+    /// Two master clocks.
+    fn tick(&mut self, out: &mut Output) {
+        self.h = self.h.wrapping_add(2);
+        if self.h >= self.line_length() {
+            self.h = 0;
+            self.next_line(out);
+        }
+        if (self.nmitimen & 0x30) != 0 && self.timer_hits() {
+            self.irq_flag = true;
+        }
+        if self.auto_left != 0 {
+            self.step_pads();
+        }
+        match self.h {
+            NMI_AT => {
+                if self.v == self.ppu.blank_line() {
+                    self.nmi_flag = true;
+                } else if self.v == 0 {
+                    self.nmi_flag = false;
+                }
+            }
+            HDMA_SETUP_AT => {
+                if self.v == 0 {
+                    self.hdma_setup = true;
+                }
+            }
+            PADS_AT => {
+                if self.v == self.ppu.blank_line() && (self.nmitimen & 1) != 0 {
+                    self.start_pads();
+                }
+            }
+            REFRESH_AT => self.refresh = true,
+            HDMA_AT => {
+                if self.v < self.ppu.blank_line() {
+                    self.hdma_line = true;
+                }
+            }
+            DRAWN_AT => self.ppu.draw(&mut out.video, 256),
+            _ => {}
+        }
+    }
+
+    fn next_line(&mut self, out: &mut Output) {
+        self.v = self.v.wrapping_add(1);
+        if self.v >= self.lines() {
+            self.v = 0;
+            self.field = !self.field;
+        }
+        self.ppu.begin_line(self.v, self.field);
+        self.ppu.begin_drawing(&mut out.video);
+        if self.v == self.ppu.blank_line() {
+            out.frame = true;
+        }
+    }
+
+    /// H/V timer. The horizontal one hits 3.5 dots after HTIME, the vertical one alone 2.5 dots
+    /// into the line. https://problemkaputt.de/fullsnes.htm#snespputimersandstatus
+    fn timer_hits(&self) -> bool {
+        let across = (self.nmitimen & 0x10) != 0;
+        let down = (self.nmitimen & 0x20) != 0;
+        let at = if across && self.htime != 0 { (self.htime & 0x1FF) * 4 + 14 } else { 10 };
+        if self.h != at {
+            return false;
+        }
+        !down || self.v == self.vtime
+    }
+
+    /// Draws up to the beam, so that a register can change under it.
+    pub fn catch_up(&mut self, out: &mut Output) {
+        if self.h > FIRST_DOT {
+            self.ppu.draw(&mut out.video, (self.h - FIRST_DOT) >> 2);
+        }
+    }
+
+    fn start_pads(&mut self) {
+        self.serial = self.pads;
+        self.joy = [0; 2];
+        self.auto_left = 16;
+        self.auto_wait = 0;
+    }
+
+    /// The automatic reading takes 4224 clocks: one bit in 256, after a strobe.
+    fn step_pads(&mut self) {
+        self.auto_wait = self.auto_wait.wrapping_add(2);
+        if self.auto_wait >= 264 {
+            self.auto_wait = 0;
+            self.auto_left = self.auto_left.wrapping_sub(1);
+            for i in 0..2 {
+                self.joy[i] = (self.joy[i] << 1) | (self.serial[i] >> 15);
+                self.serial[i] = (self.serial[i] << 1) | 1;
+            }
+        }
+    }
+}

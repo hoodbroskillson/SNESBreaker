@@ -1,0 +1,121 @@
+//! The picture unit's part of a savestate. The picture is not in it.
+#![dialect(Rust)]
+
+use crate::{Matrix, Ppu};
+use codec::{Reader, put_bool, put_i16, put_u16, put_u8};
+
+fn save_matrix(m: &Matrix, out: &mut Vec<u8>) {
+    put_i16(out, m.a);
+    put_i16(out, m.b);
+    put_i16(out, m.c);
+    put_i16(out, m.d);
+    put_u16(out, m.x);
+    put_u16(out, m.y);
+    put_u16(out, m.scroll_x);
+    put_u16(out, m.scroll_y);
+    put_u8(out, m.latch);
+    put_u8(out, m.select);
+}
+
+fn load_matrix(from: &mut Reader) -> Matrix {
+    Matrix {
+        a: from.i16(),
+        b: from.i16(),
+        c: from.i16(),
+        d: from.i16(),
+        x: from.u16(),
+        y: from.u16(),
+        scroll_x: from.u16(),
+        scroll_y: from.u16(),
+        latch: from.u8(),
+        select: from.u8(),
+    }
+}
+
+pub fn save(ppu: &Ppu, out: &mut Vec<u8>) {
+    out.extend_from_slice(&ppu.oam);
+    for i in 0..256 {
+        put_u16(out, ppu.cgram[i]);
+    }
+    out.extend_from_slice(&ppu.regs);
+    for i in 0..4 {
+        put_u8(out, ppu.layers[i].map);
+        put_u8(out, ppu.layers[i].tiles);
+        put_u16(out, ppu.layers[i].x);
+        put_u16(out, ppu.layers[i].y);
+    }
+    save_matrix(&ppu.matrix, out);
+    put_u8(out, ppu.scroll_latch);
+    put_u8(out, ppu.scroll_low);
+    put_u16(out, ppu.fixed);
+    put_u16(out, ppu.vram_at);
+    put_u16(out, ppu.vram_latch);
+    put_u16(out, ppu.oam_reload);
+    put_u16(out, ppu.oam_at);
+    put_u8(out, ppu.oam_latch);
+    put_u8(out, ppu.cgram_at);
+    put_bool(out, ppu.cgram_second);
+    put_u8(out, ppu.cgram_latch);
+    put_u16(out, ppu.line);
+    put_u16(out, ppu.dot);
+    put_bool(out, ppu.field);
+    put_u16(out, ppu.latched_h);
+    put_u16(out, ppu.latched_v);
+    put_bool(out, ppu.latched);
+    put_bool(out, ppu.h_second);
+    put_bool(out, ppu.v_second);
+    put_u8(out, ppu.bus1);
+    put_u8(out, ppu.bus2);
+    put_bool(out, ppu.range_over);
+    put_bool(out, ppu.time_over);
+    put_u16(out, ppu.mosaic_line);
+    ppu.vram.save(out);
+}
+
+pub fn load(ppu: &mut Ppu, from: &mut Reader) {
+    for i in 0..544 {
+        ppu.oam[i] = from.u8();
+    }
+    for i in 0..256 {
+        ppu.cgram[i] = from.u16();
+    }
+    for i in 0..64 {
+        ppu.regs[i] = from.u8();
+    }
+    for i in 0..4 {
+        ppu.layers[i].map = from.u8();
+        ppu.layers[i].tiles = from.below(16);
+        ppu.layers[i].x = from.u16();
+        ppu.layers[i].y = from.u16();
+    }
+    ppu.matrix = load_matrix(from);
+    ppu.scroll_latch = from.u8();
+    ppu.scroll_low = from.u8();
+    ppu.fixed = from.u16();
+    ppu.vram_at = from.u16();
+    ppu.vram_latch = from.u16();
+    ppu.oam_reload = from.u16();
+    ppu.oam_at = from.u16();
+    ppu.oam_latch = from.u8();
+    ppu.cgram_at = from.u8();
+    ppu.cgram_second = from.bool();
+    ppu.cgram_latch = from.u8();
+    load_beam(ppu, from);
+    ppu.vram.load(from);
+}
+
+fn load_beam(ppu: &mut Ppu, from: &mut Reader) {
+    ppu.line = from.u16();
+    ppu.dot = from.u16();
+    ppu.field = from.bool();
+    ppu.latched_h = from.u16();
+    ppu.latched_v = from.u16();
+    ppu.latched = from.bool();
+    ppu.h_second = from.bool();
+    ppu.v_second = from.bool();
+    ppu.bus1 = from.u8();
+    ppu.bus2 = from.u8();
+    ppu.range_over = from.bool();
+    ppu.time_over = from.bool();
+    ppu.mosaic_line = from.u16();
+}

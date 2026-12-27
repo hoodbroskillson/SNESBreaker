@@ -1,0 +1,156 @@
+//! The 5A22's own registers: controllers, interrupts, multiplication and division, DMA setup.
+#![dialect(Rust)]
+
+use crate::Snes;
+
+fn low(value: u16) -> u8 {
+    (value & 0xFF) as u8
+}
+
+fn high(value: u16) -> u8 {
+    (value >> 8) as u8
+}
+
+fn with_low(value: u16, data: u8) -> u16 {
+    (value & 0xFF00) | (data as u16)
+}
+
+fn with_high(value: u16, data: u8) -> u16 {
+    (value & 0x00FF) | ((data as u16) << 8)
+}
+
+impl Snes {
+    pub fn read_register(&mut self, at: u16) -> u8 {
+        match at {
+            0x4016 => (self.mdr & 0xFC) | self.pull(0),
+            0x4017 => (self.mdr & 0xE0) | 0x1C | self.pull(1),
+            0x4210 => {
+                let flag = if self.nmi_flag { 0x80 } else { 0 };
+                self.nmi_flag = false;
+                // The low bits are the CPU's version.
+                flag | (self.mdr & 0x70) | 2
+            }
+            0x4211 => {
+                let flag = if self.irq_flag { 0x80 } else { 0 };
+                self.irq_flag = false;
+                flag | (self.mdr & 0x7F)
+            }
+            0x4212 => {
+                let blank = if self.in_vblank() { 0x80 } else { 0 };
+                let side = if self.in_hblank() { 0x40 } else { 0 };
+                let busy = if self.auto_left != 0 { 1 } else { 0 };
+                blank | side | (self.mdr & 0x3E) | busy
+            }
+            0x4213 => self.wrio,
+            0x4214 => low(self.quotient),
+            0x4215 => high(self.quotient),
+            0x4216 => low(self.product),
+            0x4217 => high(self.product),
+            0x4218 => low(self.joy[0]),
+            0x4219 => high(self.joy[0]),
+            0x421A => low(self.joy[1]),
+            0x421B => high(self.joy[1]),
+            0x421C | 0x421D | 0x421E | 0x421F => 0,
+            _ => {
+                if at >= 0x4300 && at < 0x4380 { self.read_channel(at) } else { self.mdr }
+            }
+        }
+    }
+
+    pub fn write_register(&mut self, at: u16, data: u8) {
+        match at {
+            0x4016 => {
+                self.strobe = (data & 1) != 0;
+                if self.strobe {
+                    self.serial = self.pads;
+                }
+            }
+            0x4200 => {
+                self.nmitimen = data;
+                if (data & 0x30) == 0 {
+                    self.irq_flag = false;
+                }
+            }
+            0x4201 => {
+                if (self.wrio & 0x80) != 0 && (data & 0x80) == 0 {
+                    self.ppu.dot = self.dot();
+                    self.ppu.latch_counters();
+                }
+                self.wrio = data;
+            }
+            0x4202 => self.factor = data,
+            0x4203 => self.multiply(data),
+            0x4204 => self.dividend = with_low(self.dividend, data),
+            0x4205 => self.dividend = with_high(self.dividend, data),
+            0x4206 => self.divide(data),
+            0x4207 => self.htime = with_low(self.htime, data),
+            0x4208 => self.htime = with_high(self.htime, data & 1),
+            0x4209 => self.vtime = with_low(self.vtime, data),
+            0x420A => self.vtime = with_high(self.vtime, data & 1),
+            0x420B => {
+                self.dma_on = data;
+                // The CPU gets one more cycle before DMA begins.
+                self.dma_wait = 2;
+            }
+            0x420C => self.hdma_on = data,
+            0x420D => self.fast_rom = (data & 1) != 0,
+            _ => {
+                if at >= 0x4300 && at < 0x4380 {
+                    self.write_channel(at, data);
+                }
+            }
+        }
+    }
+
+    /// The next bit from a controller. After sixteen it sends ones.
+    fn pull(&mut self, port: usize) -> u8 {
+        let i = port & 1;
+        if self.strobe {
+            self.serial[i] = self.pads[i];
+        }
+        let bit = (self.serial[i] >> 15) as u8;
+        if !self.strobe {
+            self.serial[i] = (self.serial[i] << 1) | 1;
+        }
+        bit
+    }
+
+    /// The product grows by one bit in each of the next eight CPU cycles, and shares its adder
+    /// and registers with division. https://snes.nesdev.org/wiki/MMIO_registers
+    fn multiply(&mut self, data: u8) {
+        self.product = 0;
+        if self.multiply_left == 0 && self.divide_left == 0 {
+            self.quotient = ((data as u16) << 8) | (self.factor as u16);
+            self.shift = data as u32;
+            self.multiply_left = 8;
+        }
+    }
+
+    fn divide(&mut self, data: u8) {
+        self.product = self.dividend;
+        if self.multiply_left == 0 && self.divide_left == 0 {
+            self.shift = (data as u32) << 16;
+            self.divide_left = 16;
+        }
+    }
+
+    pub fn step_math(&mut self) {
+        if self.multiply_left > 0 {
+            self.multiply_left -= 1;
+            if (self.quotient & 1) != 0 {
+                self.product = self.product.wrapping_add((self.shift & 0xFFFF) as u16);
+            }
+            self.quotient = self.quotient >> 1;
+            self.shift = self.shift << 1;
+        }
+        if self.divide_left > 0 {
+            self.divide_left -= 1;
+            self.quotient = self.quotient << 1;
+            self.shift = self.shift >> 1;
+            if (self.product as u32) >= self.shift {
+                self.product = self.product.wrapping_sub((self.shift & 0xFFFF) as u16);
+                self.quotient = self.quotient | 1;
+            }
+        }
+    }
+}

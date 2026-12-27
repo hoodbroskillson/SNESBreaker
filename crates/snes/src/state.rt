@@ -1,0 +1,165 @@
+//! Savestates of the whole console. ROM and the boot ROM are not in them, being inputs.
+#![dialect(Rust)]
+
+use crate::Snes;
+use crate::dma::Channel;
+use codec::{Reader, put_bool, put_u8, put_u16, put_u32};
+
+const MAGIC: u32 = 0x31424E53;
+
+fn save_channel(c: &Channel, out: &mut Vec<u8>) {
+    put_u8(out, c.control);
+    put_u8(out, c.b);
+    put_u16(out, c.a);
+    put_u8(out, c.bank);
+    put_u16(out, c.count);
+    put_u8(out, c.indirect_bank);
+    put_u16(out, c.table);
+    put_u8(out, c.line);
+    put_u8(out, c.unused);
+    put_bool(out, c.ended);
+    put_bool(out, c.moves);
+}
+
+fn load_channel(from: &mut Reader) -> Channel {
+    Channel {
+        control: from.u8(),
+        b: from.u8(),
+        a: from.u16(),
+        bank: from.u8(),
+        count: from.u16(),
+        indirect_bank: from.u8(),
+        table: from.u16(),
+        line: from.u8(),
+        unused: from.u8(),
+        ended: from.bool(),
+        moves: from.bool(),
+    }
+}
+
+fn save_clock(s: &Snes, out: &mut Vec<u8>) {
+    put_u32(out, s.wram_at);
+    put_u8(out, s.mdr);
+    put_u16(out, s.h);
+    put_u16(out, s.v);
+    put_bool(out, s.field);
+    // Only the place on DMA's grid can matter later.
+    put_u8(out, (s.clock & 7) as u8);
+    put_u32(out, (s.apu_due & 0xFFFF_FFFF) as u32);
+    put_bool(out, s.refresh);
+    put_u8(out, s.nmitimen);
+    put_u8(out, s.wrio);
+    put_u16(out, s.htime);
+    put_u16(out, s.vtime);
+    put_bool(out, s.nmi_flag);
+    put_bool(out, s.irq_flag);
+    put_bool(out, s.fast_rom);
+}
+
+fn load_clock(s: &mut Snes, from: &mut Reader) {
+    s.wram_at = from.u32() & 0x1FFFF;
+    s.mdr = from.u8();
+    s.h = from.u16();
+    s.v = from.u16();
+    s.field = from.bool();
+    s.clock = from.below(8) as u32;
+    s.apu_due = from.u32() as u64;
+    s.refresh = from.bool();
+    s.nmitimen = from.u8();
+    s.wrio = from.u8();
+    s.htime = from.u16();
+    s.vtime = from.u16();
+    s.nmi_flag = from.bool();
+    s.irq_flag = from.bool();
+    s.fast_rom = from.bool();
+}
+
+fn save_units(s: &Snes, out: &mut Vec<u8>) {
+    put_u8(out, s.factor);
+    put_u16(out, s.dividend);
+    put_u16(out, s.quotient);
+    put_u16(out, s.product);
+    put_u32(out, s.shift);
+    put_u8(out, s.multiply_left);
+    put_u8(out, s.divide_left);
+    put_bool(out, s.strobe);
+    for i in 0..2 {
+        put_u16(out, s.serial[i]);
+        put_u16(out, s.joy[i]);
+    }
+    put_u8(out, s.auto_left);
+    put_u16(out, s.auto_wait);
+    for i in 0..8 {
+        save_channel(&s.channels[i], out);
+    }
+    put_u8(out, s.dma_on);
+    put_u8(out, s.hdma_on);
+    put_u8(out, s.dma_wait);
+    put_bool(out, s.dma_running);
+    put_bool(out, s.dma_begun);
+    put_u8(out, s.dma_index);
+    put_u32(out, if s.dma_running { s.dma_clocks } else { 0 });
+    put_bool(out, s.hdma_setup);
+    put_bool(out, s.hdma_line);
+    put_u8(out, s.last_length);
+}
+
+fn load_units(s: &mut Snes, from: &mut Reader) {
+    s.factor = from.u8();
+    s.dividend = from.u16();
+    s.quotient = from.u16();
+    s.product = from.u16();
+    s.shift = from.u32();
+    s.multiply_left = from.below(9);
+    s.divide_left = from.below(17);
+    s.strobe = from.bool();
+    for i in 0..2 {
+        s.serial[i] = from.u16();
+        s.joy[i] = from.u16();
+    }
+    s.auto_left = from.below(17);
+    s.auto_wait = from.u16();
+    for i in 0..8 {
+        s.channels[i] = load_channel(from);
+    }
+    s.dma_on = from.u8();
+    s.hdma_on = from.u8();
+    s.dma_wait = from.below(3);
+    s.dma_running = from.bool();
+    s.dma_begun = from.bool();
+    s.dma_index = from.below(4);
+    s.dma_clocks = from.u32();
+    s.hdma_setup = from.bool();
+    s.hdma_line = from.bool();
+    s.last_length = from.below(13);
+}
+
+pub fn save(s: &Snes) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_u32(&mut out, MAGIC);
+    save_clock(s, &mut out);
+    save_units(s, &mut out);
+    cpu::state::save(&s.cpu, &mut out);
+    apu::state::save(&s.apu, &mut out);
+    ppu::state::save(&s.ppu, &mut out);
+    s.wram.save(&mut out);
+    s.cart.save_ram.save(&mut out);
+    out
+}
+
+/// Puts a state into a console that has the same cartridge. False if it was no good, and then the
+/// console is not to be used.
+pub fn load(s: &mut Snes, data: &[u8]) -> bool {
+    let mut from = Reader::new(data);
+    if from.u32() != MAGIC {
+        return false;
+    }
+    load_clock(s, &mut from);
+    load_units(s, &mut from);
+    cpu::state::load(&mut s.cpu, &mut from);
+    apu::state::load(&mut s.apu, &mut from);
+    ppu::state::load(&mut s.ppu, &mut from);
+    s.wram.load(&mut from);
+    s.cart.save_ram.load(&mut from);
+    from.ok()
+}

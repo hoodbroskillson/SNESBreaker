@@ -1,0 +1,272 @@
+//! One of the S-DSP's eight voices: BRR decoding, interpolation and the envelope.
+//!
+//! References:
+//! - https://wiki.superfamicom.org/spc700-reference (DSP section)
+//! - https://problemkaputt.de/fullsnes.htm (SNES APU DSP)
+#![dialect(Rust)]
+
+use crate::gauss::GAUSS;
+use codec::Bytes;
+
+pub const RELEASE: u8 = 0;
+pub const ATTACK: u8 = 1;
+pub const DECAY: u8 = 2;
+pub const SUSTAIN: u8 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Voice {
+    /// The last twelve decoded samples, a ring that `ring` points into.
+    pub samples: [i16; 12],
+    pub ring: u8,
+    pub block: u16,
+    /// Which byte of the block is next, 1 to 8.
+    pub offset: u8,
+    pub header: u8,
+    /// Position between samples: 4096 to a sample.
+    pub position: u16,
+    pub delay: u8,
+    pub stage: u8,
+    pub envelope: i16,
+    /// The envelope before it is clamped, which the bent-line gain mode looks at.
+    pub hidden: i16,
+    pub output: i16,
+}
+
+/// What a voice reads of the registers for one sample.
+pub struct Setup {
+    pub pitch: u16,
+    pub start: u16,
+    pub again: u16,
+    pub adsr1: u8,
+    pub adsr2: u8,
+    pub gain: u8,
+    pub noise: Option<i16>,
+    pub silence: bool,
+    pub key_on: bool,
+    pub key_off: bool,
+    pub counter: u16,
+}
+
+pub fn clamp(value: i32) -> i32 {
+    if value > 32767 {
+        32767
+    } else if value < -32768 {
+        -32768
+    } else {
+        value
+    }
+}
+
+/// How many samples pass between steps, for each of 32 rates. Rate 0 never steps.
+const PERIOD: [u16; 32] = [
+    30721, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
+    64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1,
+];
+const PHASE: [u16; 32] = [
+    1, 0, 1040, 536, 0, 1040, 536, 0, 1040, 536, 0, 1040, 536, 0, 1040, 536,
+    0, 1040, 536, 0, 1040, 536, 0, 1040, 536, 0, 1040, 536, 0, 1040, 0, 0,
+];
+
+/// True on the samples in which something that runs at `rate` steps.
+pub fn due(counter: u16, rate: u8) -> bool {
+    let at = (rate & 31) as usize;
+    let sum = (counter & 0x7FFF) + PHASE[at];
+    let period = PERIOD[at];
+    period != 0 && sum % period == 0
+}
+
+impl Voice {
+    pub fn new() -> Voice {
+        Voice {
+            samples: [0; 12],
+            ring: 0,
+            block: 0,
+            offset: 1,
+            header: 0,
+            position: 0,
+            delay: 0,
+            stage: RELEASE,
+            envelope: 0,
+            hidden: 0,
+            output: 0,
+        }
+    }
+
+    fn sample(&self, back: u8) -> i32 {
+        let at = ((self.ring as usize) + (back as usize)) % 12;
+        self.samples[at] as i32
+    }
+
+    /// Runs one sample. Returns true if the voice has just wrapped or ended its sample.
+    pub fn run(&mut self, setup: &Setup, ram: &Bytes) -> bool {
+        self.header = ram.get(self.block as usize);
+        let mut pitch = setup.pitch;
+        if self.delay > 0 {
+            self.starting(setup.start);
+            pitch = 0;
+        }
+        let wave = match setup.noise {
+            Some(noise) => noise.wrapping_mul(2) as i32,
+            None => self.interpolate(),
+        };
+        self.output = ((wave.wrapping_mul(self.envelope as i32) >> 11) & !1) as i16;
+        if setup.silence || (self.header & 3) == 1 {
+            self.stage = RELEASE;
+            self.envelope = 0;
+        }
+        if setup.key_off {
+            self.stage = RELEASE;
+        }
+        if setup.key_on {
+            self.delay = 5;
+            self.stage = ATTACK;
+        }
+        if self.delay == 0 {
+            self.shape(setup);
+        }
+        self.advance(pitch, setup.again, ram)
+    }
+
+    /// The five samples after key on, while the first blocks are fetched.
+    fn starting(&mut self, start: u16) {
+        if self.delay == 5 {
+            self.block = start;
+            self.offset = 1;
+            self.ring = 0;
+            self.header = 0;
+        }
+        self.envelope = 0;
+        self.hidden = 0;
+        self.delay = self.delay.wrapping_sub(1);
+        self.position = if (self.delay & 3) != 0 { 0x4000 } else { 0 };
+    }
+
+    fn interpolate(&self) -> i32 {
+        let fraction = ((self.position >> 4) & 0xFF) as usize;
+        let first = ((self.position >> 12) & 7) as u8;
+        let a = (GAUSS[255 - fraction] as i32).wrapping_mul(self.sample(first)) >> 11;
+        let b = (GAUSS[511 - fraction] as i32).wrapping_mul(self.sample(first + 1)) >> 11;
+        let c = (GAUSS[256 + fraction] as i32).wrapping_mul(self.sample(first + 2)) >> 11;
+        let d = (GAUSS[fraction] as i32).wrapping_mul(self.sample(first + 3)) >> 11;
+        // The first three wrap; only the last sum is clamped.
+        let three = (a.wrapping_add(b).wrapping_add(c) as i16) as i32;
+        clamp(three.wrapping_add(d)) & !1
+    }
+
+    fn advance(&mut self, pitch: u16, again: u16, ram: &Bytes) -> bool {
+        let mut wrapped = false;
+        if self.position >= 0x4000 {
+            self.decode(ram);
+            self.offset = (self.offset & 7) + 2;
+            if self.offset >= 9 {
+                self.offset = 1;
+                self.block = self.block.wrapping_add(9);
+                if (self.header & 1) != 0 {
+                    self.block = again;
+                    wrapped = true;
+                }
+            }
+        }
+        let next = (self.position & 0x3FFF).wrapping_add(pitch);
+        self.position = if next > 0x7FFF { 0x7FFF } else { next };
+        wrapped
+    }
+
+    /// Decodes four samples of BRR.
+    fn decode(&mut self, ram: &Bytes) {
+        let at = self.block.wrapping_add(self.offset as u16);
+        let high = ram.get(at as usize) as u16;
+        let mut bits = (high << 8) | (ram.get(at.wrapping_add(1) as usize) as u16);
+        for _ in 0..4 {
+            let nibble = ((bits as i16) >> 12) as i32;
+            bits = bits << 4;
+            let value = self.filter(self.scale(nibble));
+            self.samples[(self.ring % 12) as usize] = (clamp(value) as i16).wrapping_mul(2);
+            self.ring = (self.ring % 12 + 1) % 12;
+        }
+    }
+
+    fn scale(&self, nibble: i32) -> i32 {
+        let shift = self.header >> 4;
+        if shift > 12 {
+            if nibble < 0 { -2048 } else { 0 }
+        } else {
+            nibble.wrapping_shl(shift as u32) >> 1
+        }
+    }
+
+    fn filter(&self, value: i32) -> i32 {
+        let one = self.sample(11);
+        let two = self.sample(10) >> 1;
+        match (self.header >> 2) & 3 {
+            0 => value,
+            1 => value.wrapping_add(one >> 1).wrapping_add(one.wrapping_neg() >> 5),
+            2 => value
+                .wrapping_add(one)
+                .wrapping_sub(two)
+                .wrapping_add(two >> 4)
+                .wrapping_add(one.wrapping_mul(-3) >> 6),
+            _ => value
+                .wrapping_add(one)
+                .wrapping_sub(two)
+                .wrapping_add(one.wrapping_mul(-13) >> 7)
+                .wrapping_add(two.wrapping_mul(3) >> 4),
+        }
+    }
+
+    fn shape(&mut self, setup: &Setup) {
+        if self.stage == RELEASE {
+            let next = self.envelope.wrapping_sub(8);
+            self.envelope = if next < 0 { 0 } else { next };
+            return;
+        }
+        let adsr = (setup.adsr1 & 0x80) != 0;
+        let (next, rate) = if adsr { self.adsr(setup) } else { self.gain(setup.gain) };
+        let level = if adsr { setup.adsr2 } else { setup.gain };
+        if self.stage == DECAY && (next >> 8) == ((level >> 5) as i16) {
+            self.stage = SUSTAIN;
+        }
+        self.hidden = next;
+        let mut kept = next;
+        if next < 0 || next > 0x7FF {
+            kept = if next < 0 { 0 } else { 0x7FF };
+            if self.stage == ATTACK {
+                self.stage = DECAY;
+            }
+        }
+        if due(setup.counter, rate) {
+            self.envelope = kept;
+        }
+    }
+
+    fn fade(&self) -> i16 {
+        let less = self.envelope.wrapping_sub(1);
+        less.wrapping_sub(less >> 8)
+    }
+
+    fn adsr(&self, setup: &Setup) -> (i16, u8) {
+        if self.stage == ATTACK {
+            let rate = (setup.adsr1 & 15) * 2 + 1;
+            let step = if rate == 31 { 0x400 } else { 0x20 };
+            (self.envelope.wrapping_add(step), rate)
+        } else if self.stage == DECAY {
+            (self.fade(), ((setup.adsr1 >> 3) & 14) + 16)
+        } else {
+            (self.fade(), setup.adsr2 & 31)
+        }
+    }
+
+    fn gain(&self, gain: u8) -> (i16, u8) {
+        let rate = gain & 31;
+        match gain >> 5 {
+            4 => (self.envelope.wrapping_sub(0x20), rate),
+            5 => (self.fade(), rate),
+            6 => (self.envelope.wrapping_add(0x20), rate),
+            7 => {
+                let bent = self.hidden >= 0x600;
+                (self.envelope.wrapping_add(if bent { 8 } else { 0x20 }), rate)
+            }
+            _ => ((gain as i16) << 4, 31),
+        }
+    }
+}

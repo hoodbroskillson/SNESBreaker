@@ -1,0 +1,111 @@
+//! The sound unit's part of a savestate.
+#![dialect(Rust)]
+
+use crate::voice::Voice;
+use crate::{Apu, Timer};
+use codec::{Reader, put_bool, put_i16, put_u16, put_u8};
+
+fn save_voice(voice: &Voice, out: &mut Vec<u8>) {
+    for i in 0..12 {
+        put_i16(out, voice.samples[i]);
+    }
+    put_u8(out, voice.ring);
+    put_u16(out, voice.block);
+    put_u8(out, voice.offset);
+    put_u8(out, voice.header);
+    put_u16(out, voice.position);
+    put_u8(out, voice.delay);
+    put_u8(out, voice.stage);
+    put_i16(out, voice.envelope);
+    put_i16(out, voice.hidden);
+    put_i16(out, voice.output);
+}
+
+fn load_voice(from: &mut Reader) -> Voice {
+    let mut voice = Voice::new();
+    for i in 0..12 {
+        voice.samples[i] = from.i16();
+    }
+    voice.ring = from.below(12);
+    voice.block = from.u16();
+    voice.offset = from.below(9);
+    voice.header = from.u8();
+    voice.position = from.u16();
+    voice.delay = from.below(6);
+    voice.stage = from.below(4);
+    voice.envelope = from.i16();
+    voice.hidden = from.i16();
+    voice.output = from.i16();
+    voice
+}
+
+fn save_timer(timer: &Timer, out: &mut Vec<u8>) {
+    put_bool(out, timer.on);
+    put_u8(out, timer.target);
+    put_u8(out, timer.stage);
+    put_u8(out, timer.count);
+}
+
+fn load_timer(from: &mut Reader) -> Timer {
+    Timer { on: from.bool(), target: from.u8(), stage: from.u8(), count: from.below(16) }
+}
+
+pub fn save(apu: &Apu, out: &mut Vec<u8>) {
+    spc::state::save(&apu.spc, out);
+    out.extend_from_slice(&apu.dsp.registers);
+    for i in 0..8 {
+        save_voice(&apu.dsp.voices[i], out);
+    }
+    put_u16(out, apu.dsp.counter);
+    put_i16(out, apu.dsp.noise);
+    put_bool(out, apu.dsp.odd);
+    put_u8(out, apu.dsp.key_on);
+    for i in 0..16 {
+        put_i16(out, apu.dsp.history[i]);
+    }
+    put_u8(out, apu.dsp.taken);
+    put_u16(out, apu.dsp.echo_at);
+    put_u16(out, apu.dsp.echo_length);
+    put_bool(out, apu.ipl_on);
+    put_u8(out, apu.dsp_at);
+    out.extend_from_slice(&apu.to_apu);
+    out.extend_from_slice(&apu.to_cpu);
+    for i in 0..3 {
+        save_timer(&apu.timers[i], out);
+    }
+    put_u8(out, apu.phase);
+    apu.ram.save(out);
+}
+
+pub fn load(apu: &mut Apu, from: &mut Reader) {
+    spc::state::load(&mut apu.spc, from);
+    for i in 0..128 {
+        apu.dsp.registers[i] = from.u8();
+    }
+    for i in 0..8 {
+        apu.dsp.voices[i] = load_voice(from);
+    }
+    apu.dsp.counter = from.u16();
+    apu.dsp.noise = from.i16();
+    apu.dsp.odd = from.bool();
+    apu.dsp.key_on = from.u8();
+    for i in 0..16 {
+        apu.dsp.history[i] = from.i16();
+    }
+    apu.dsp.taken = from.below(8);
+    apu.dsp.echo_at = from.u16();
+    apu.dsp.echo_length = from.u16();
+    apu.ipl_on = from.bool();
+    apu.dsp_at = from.u8();
+    for i in 0..4 {
+        apu.to_apu[i] = from.u8();
+    }
+    for i in 0..4 {
+        apu.to_cpu[i] = from.u8();
+    }
+    for i in 0..3 {
+        apu.timers[i] = load_timer(from);
+    }
+    apu.phase = from.below(128);
+    apu.ram.load(from);
+}

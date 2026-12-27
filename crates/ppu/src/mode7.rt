@@ -1,0 +1,60 @@
+//! Mode 7: one background, turned and scaled by a matrix.
+#![dialect(Rust)]
+
+use crate::Ppu;
+use crate::background::{CLEAR, Dot, blocky};
+
+/// 13 bits, signed.
+fn signed13(value: u16) -> i32 {
+    let low = (value & 0x1FFF) as i32;
+    if low >= 0x1000 { low - 0x2000 } else { low }
+}
+
+/// The chip keeps the sign and the low ten bits of the scroll less the centre.
+fn clip(value: i32) -> i32 {
+    if (value & 0x2000) != 0 { value | !0x3FF } else { value & 0x3FF }
+}
+
+/// The colour number, 0-255, under pixel `x`.
+fn number(ppu: &Ppu, x: u16, line: u16) -> u16 {
+    let m = &ppu.matrix;
+    let select = m.select;
+    let sx = (if (select & 1) != 0 { 255 - (x & 255) } else { x }) as i32;
+    let sy = (if (select & 2) != 0 { 255 - (line & 255) } else { line }) as i32;
+    let (a, b, c, d) = (m.a as i32, m.b as i32, m.c as i32, m.d as i32);
+    let (cx, cy) = (signed13(m.x), signed13(m.y));
+    let h = clip(signed13(m.scroll_x) - cx);
+    let v = clip(signed13(m.scroll_y) - cy);
+    let part = |factor: i32, by: i32| -> i32 { factor.wrapping_mul(by) & !63 };
+    let left = part(a, h).wrapping_add(part(b, sy)).wrapping_add(part(b, v)).wrapping_add(cx << 8);
+    let top = part(c, h).wrapping_add(part(d, sy)).wrapping_add(part(d, v)).wrapping_add(cy << 8);
+    let px = left.wrapping_add(a.wrapping_mul(sx)) >> 8;
+    let py = top.wrapping_add(c.wrapping_mul(sx)) >> 8;
+    let outside = (px & !1023) != 0 || (py & !1023) != 0;
+    if outside && (select & 0xC0) == 0x80 {
+        return 0;
+    }
+    let tile = if outside && (select & 0xC0) == 0xC0 {
+        0
+    } else {
+        let at = (((py >> 3) & 127) << 7) | ((px >> 3) & 127);
+        ppu.word(at as u16) & 0xFF
+    };
+    let pixel = (tile << 6) | (((py & 7) << 3) as u16) | ((px & 7) as u16);
+    ppu.word(pixel) >> 8
+}
+
+/// Background 1, or with EXTBG background 2, whose top bit is its priority.
+pub fn dot(ppu: &Ppu, layer: usize, x: u16) -> Dot {
+    let extra = (ppu.regs[0x33] & 0x40) != 0;
+    if layer > 1 || (layer == 1 && !extra) {
+        return CLEAR;
+    }
+    let (px, line) = blocky(ppu, layer, x);
+    let value = number(ppu, px, line);
+    if layer == 0 {
+        Dot { number: value, base: 0, palette: 0, high: false }
+    } else {
+        Dot { number: value & 127, base: 0, palette: 0, high: (value & 128) != 0 }
+    }
+}

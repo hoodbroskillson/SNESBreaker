@@ -1,0 +1,191 @@
+//! The sound unit: the SPC700 with its 64 KiB of RAM, timers and ports (S-SMP), and the S-DSP.
+//!
+//! It has its own oscillator. Nothing here knows the console's clock: crates/snes decides, from a
+//! power-on parameter, how many of these cycles fall into each of its own.
+//!
+//! Reference: https://wiki.superfamicom.org/spc700-reference
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod dsp;
+mod gauss;
+pub mod state;
+pub mod voice;
+
+use codec::Bytes;
+use dsp::{Dsp, Sample};
+use spc::Spc;
+
+/// One of the three timers: a divider that the target sets, and a 4-bit counter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Timer {
+    pub on: bool,
+    pub target: u8,
+    pub stage: u8,
+    pub count: u8,
+}
+
+pub struct Apu {
+    pub spc: Spc,
+    pub dsp: Dsp,
+    pub ram: Bytes,
+    /// The boot ROM at $FFC0. It is an input of the model, not a part of it.
+    pub ipl: [u8; 64],
+    pub ipl_on: bool,
+    pub dsp_at: u8,
+    /// What the main CPU wrote, for the SPC700 to read, and the other way round.
+    pub to_apu: [u8; 4],
+    pub to_cpu: [u8; 4],
+    pub timers: [Timer; 3],
+    /// Cycles since the last sample's start, times 1, in a ring of 128 that the timers divide.
+    pub phase: u8,
+}
+
+const IDLE: Timer = Timer { on: false, target: 0, stage: 0, count: 0 };
+
+impl Apu {
+    pub fn power_on(ipl: [u8; 64], ram: Bytes) -> Apu {
+        let start = ((ipl[63] as u16) << 8) | (ipl[62] as u16);
+        Apu {
+            spc: Spc::power_on(start),
+            dsp: Dsp::new(),
+            ram,
+            ipl,
+            ipl_on: true,
+            dsp_at: 0,
+            to_apu: [0; 4],
+            to_cpu: [0; 4],
+            timers: [IDLE; 3],
+            phase: 0,
+        }
+    }
+
+    /// RESET restarts the processor and mutes the sound; RAM keeps its contents.
+    pub fn reset(&mut self) {
+        let start = ((self.ipl[63] as u16) << 8) | (self.ipl[62] as u16);
+        self.spc = Spc::power_on(start);
+        self.dsp = Dsp::new();
+        self.ipl_on = true;
+        self.dsp_at = 0;
+        self.to_apu = [0; 4];
+        self.to_cpu = [0; 4];
+        self.timers = [IDLE; 3];
+        self.phase = 0;
+    }
+
+    /// One SPC700 cycle, 1/1,024,000 of a second nominally. Every 32nd gives a sample.
+    pub fn cycle(&mut self) -> Option<Sample> {
+        let pins = self.spc.pins();
+        let data = if !pins.valid {
+            0
+        } else if pins.write {
+            self.write(pins.addr, pins.data);
+            pins.data
+        } else {
+            self.read(pins.addr)
+        };
+        self.spc.clock(data);
+        self.phase = (self.phase + 1) & 0x7F;
+        self.run_timers();
+        if (self.phase & 31) == 0 { Some(self.dsp.sample(&mut self.ram)) } else { None }
+    }
+
+    /// Timers 0 and 1 step at 8 kHz, timer 2 at 64 kHz.
+    fn run_timers(&mut self) {
+        if (self.phase & 15) == 0 {
+            self.timers[2].step();
+        }
+        if self.phase == 0 {
+            self.timers[0].step();
+            self.timers[1].step();
+        }
+    }
+
+    fn read(&mut self, addr: u16) -> u8 {
+        if (addr & 0xFFF0) == 0x00F0 {
+            self.read_register((addr & 15) as u8)
+        } else if addr >= 0xFFC0 && self.ipl_on {
+            self.ipl[(addr & 0x3F) as usize]
+        } else {
+            self.ram.get(addr as usize)
+        }
+    }
+
+    fn read_register(&mut self, at: u8) -> u8 {
+        match at {
+            2 => self.dsp_at,
+            3 => self.dsp.read(self.dsp_at),
+            4 | 5 | 6 | 7 => self.to_apu[(at & 3) as usize],
+            8 => self.ram.get(0xF8),
+            9 => self.ram.get(0xF9),
+            13 => self.timers[0].take(),
+            14 => self.timers[1].take(),
+            15 => self.timers[2].take(),
+            _ => 0,
+        }
+    }
+
+    /// A write always reaches RAM too, even under a register or the boot ROM.
+    fn write(&mut self, addr: u16, data: u8) {
+        self.ram.set(addr as usize, data);
+        if (addr & 0xFFF0) == 0x00F0 {
+            self.write_register((addr & 15) as u8, data);
+        }
+    }
+
+    /// $F0, the test register, is left out: no game writes it.
+    fn write_register(&mut self, at: u8, data: u8) {
+        match at {
+            1 => self.control(data),
+            2 => self.dsp_at = data,
+            3 => self.dsp.write(self.dsp_at, data),
+            4 | 5 | 6 | 7 => self.to_cpu[(at & 3) as usize] = data,
+            10 => self.timers[0].target = data,
+            11 => self.timers[1].target = data,
+            12 => self.timers[2].target = data,
+            _ => {}
+        }
+    }
+
+    fn control(&mut self, data: u8) {
+        self.timers[0].switch((data & 1) != 0);
+        self.timers[1].switch((data & 2) != 0);
+        self.timers[2].switch((data & 4) != 0);
+        if (data & 0x10) != 0 {
+            self.to_apu[0] = 0;
+            self.to_apu[1] = 0;
+        }
+        if (data & 0x20) != 0 {
+            self.to_apu[2] = 0;
+            self.to_apu[3] = 0;
+        }
+        self.ipl_on = (data & 0x80) != 0;
+    }
+}
+
+impl Timer {
+    fn step(&mut self) {
+        if self.on {
+            self.stage = self.stage.wrapping_add(1);
+            if self.stage == self.target {
+                self.stage = 0;
+                self.count = self.count.wrapping_add(1) & 15;
+            }
+        }
+    }
+
+    fn take(&mut self) -> u8 {
+        let count = self.count;
+        self.count = 0;
+        count
+    }
+
+    fn switch(&mut self, on: bool) {
+        if on && !self.on {
+            self.stage = 0;
+            self.count = 0;
+        }
+        self.on = on;
+    }
+}

@@ -1,0 +1,183 @@
+//! Cartridges: where ROM and save RAM answer on the bus.
+//!
+//! A board without a coprocessor only decodes addresses, so it has no state but its save RAM.
+//! Coprocessor boards (SuperFX, SA-1, DSP-n and so on) are recognised and reported, not modelled.
+//!
+//! References:
+//! - https://snes.nesdev.org/wiki/Memory_map
+//! - https://snes.nesdev.org/wiki/ROM_header
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+use codec::Bytes;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Board {
+    LoRom,
+    HiRom,
+    ExHiRom,
+}
+
+/// What the header says, for the host to report.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Header {
+    pub board: Board,
+    pub save_size: usize,
+    pub pal: bool,
+    /// The board has a chip that this model lacks.
+    pub coprocessor: bool,
+}
+
+pub struct Cart {
+    /// The image, repeated to a power of two as the address lines see it. Never changes.
+    rom: Bytes,
+    pub board: Board,
+    pub save_ram: Bytes,
+}
+
+enum Place {
+    Rom(usize),
+    Save(usize),
+    Nothing,
+}
+
+fn byte(rom: &[u8], at: usize) -> u8 {
+    if at < rom.len() { rom[at] } else { 0 }
+}
+
+fn word(rom: &[u8], at: usize) -> u16 {
+    (byte(rom, at) as u16) | ((byte(rom, at.wrapping_add(1)) as u16) << 8)
+}
+
+/// How much the 64 bytes at `at` look like the header of a board whose map mode is `mode`.
+fn score(rom: &[u8], at: usize, mode: u8) -> u32 {
+    if rom.len() < 0x40 || at > rom.len() - 0x40 {
+        return 0;
+    }
+    let mut points: u32 = 1;
+    if (word(rom, at + 0x1C) ^ word(rom, at + 0x1E)) == 0xFFFF {
+        points += 4;
+    }
+    if (byte(rom, at + 0x15) & 0x2F) == mode {
+        points += 3;
+    }
+    if word(rom, at + 0x3C) >= 0x8000 {
+        points += 4;
+    } else {
+        points = 1;
+    }
+    points
+}
+
+/// Finds the header, and with it the board.
+pub fn identify(rom: &[u8]) -> Header {
+    let low = score(rom, 0x7FC0, 0x20);
+    let high = score(rom, 0xFFC0, 0x21);
+    let extended = score(rom, 0x40FFC0, 0x25);
+    let mut board = Board::LoRom;
+    let mut at: usize = 0x7FC0;
+    let mut best = low;
+    if high > best {
+        board = Board::HiRom;
+        at = 0xFFC0;
+        best = high;
+    }
+    if extended > best {
+        board = Board::ExHiRom;
+        at = 0x40FFC0;
+    }
+    let size = byte(rom, at + 0x18);
+    let chip = byte(rom, at + 0x16);
+    let country = byte(rom, at + 0x19);
+    Header {
+        board,
+        save_size: if size == 0 || size > 8 { 0 } else { 1024usize << (size as u32) },
+        pal: country >= 2 && country <= 12,
+        coprocessor: (chip & 15) >= 3 && chip < 0xFF,
+    }
+}
+
+/// The byte of an image of `size` that answers at `at`, when chips of falling sizes make it up.
+fn repeated(at: usize, size: usize) -> usize {
+    let mut address = at;
+    let mut left = size;
+    let mut base: usize = 0;
+    let mut chip: usize = 1 << 23;
+    for _ in 0..24 {
+        if address >= left && (address & chip) != 0 {
+            address = address.wrapping_sub(chip);
+            if left > chip {
+                left = left.wrapping_sub(chip);
+                base = base.wrapping_add(chip);
+            }
+        }
+        chip = chip >> 1;
+    }
+    base.wrapping_add(address)
+}
+
+/// The smallest power of two that holds `size`, from 32 KiB to 8 MiB.
+fn round_up(size: usize) -> usize {
+    let mut whole: usize = 0x8000;
+    for _ in 0..8 {
+        if whole < size {
+            whole = whole.wrapping_mul(2);
+        }
+    }
+    whole
+}
+
+impl Cart {
+    /// `rom` is the image without a copier's header.
+    pub fn new(rom: &[u8], board: Board, save_size: usize) -> Cart {
+        let whole = round_up(rom.len());
+        let mut data: Vec<u8> = Vec::with_capacity(whole);
+        for i in 0..whole {
+            data.push(byte(rom, repeated(i, rom.len())));
+        }
+        Cart { rom: Bytes::from_vec(data), board, save_ram: Bytes::new(save_size, 0xFF) }
+    }
+
+    fn place(&self, addr: u32) -> Place {
+        let bank = ((addr >> 16) & 0xFF) as usize;
+        let low = (addr & 0xFFFF) as usize;
+        match self.board {
+            Board::LoRom => {
+                if low < 0x8000 && (bank & 0x70) == 0x70 && self.save_ram.len() > 0 {
+                    Place::Save(((bank & 15) << 15) | low)
+                } else if low >= 0x8000 || (bank & 0x40) != 0 {
+                    Place::Rom(((bank & 0x7F) << 15) | (low & 0x7FFF))
+                } else {
+                    Place::Nothing
+                }
+            }
+            Board::HiRom | Board::ExHiRom => {
+                let far = if self.board == Board::ExHiRom && bank < 0x80 { 0x400000 } else { 0 };
+                if (bank & 0x40) != 0 || low >= 0x8000 {
+                    Place::Rom(far | ((bank & 0x3F) << 16) | low)
+                } else if low >= 0x6000 && (bank & 0x20) != 0 && self.save_ram.len() > 0 {
+                    Place::Save(((bank & 0x1F) << 13) | (low & 0x1FFF))
+                } else {
+                    Place::Nothing
+                }
+            }
+        }
+    }
+
+    /// The byte the cartridge drives, if it drives one.
+    pub fn read(&self, addr: u32) -> Option<u8> {
+        match self.place(addr) {
+            Place::Rom(at) => Some(self.rom.get(at & self.rom.len().wrapping_sub(1))),
+            Place::Save(at) => Some(self.save_ram.get(at & self.save_ram.len().wrapping_sub(1))),
+            Place::Nothing => None,
+        }
+    }
+
+    pub fn write(&mut self, addr: u32, data: u8) {
+        if let Place::Save(at) = self.place(addr) {
+            let mask = self.save_ram.len().wrapping_sub(1);
+            self.save_ram.set(at & mask, data);
+        }
+    }
+}
