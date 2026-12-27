@@ -1,0 +1,305 @@
+//! `snesbreaker pipe ROM`: a console driven line by line over standard input and output, so that a
+//! program outside can play and search. docs/pipe.md has the commands. It adds nothing to the
+//! machine: a frame here is what a frame of `run` is, so a movie written here plays there.
+//! The shape of the protocol is after RATNes' `ratnes pipe`.
+#![dialect(Rust)]
+
+use crate::run::{self, Options};
+use crate::{movie, number, png, say};
+use snes::{Input, Output, Snes};
+use std::io::{self, BufRead, Write};
+
+/// More than this in one command would leave the program outside waiting for minutes.
+const MOST_FRAMES: u64 = 100000;
+const MOST_SLOTS: u64 = 65536;
+
+/// A state in memory, and the inputs that led to it.
+struct Saved {
+    slot: u64,
+    state: Vec<u8>,
+    line: Vec<Input>,
+    known: bool,
+}
+
+struct Session {
+    snes: Snes,
+    out: Output,
+    /// The inputs since power on. They mean nothing after a state from a file, which does not say
+    /// how it was reached: then `known` is false and no movie can be written.
+    line: Vec<Input>,
+    known: bool,
+    /// The last frame was drawn, and no state was loaded since.
+    drawn: bool,
+    saved: Vec<Saved>,
+    /// Places in WRAM that every step's reply ends with.
+    watched: Vec<(usize, usize)>,
+}
+
+fn error(text: &str) -> String {
+    format!("err {}", text)
+}
+
+fn pad(text: &str) -> Option<u16> {
+    if text.len() != 4 {
+        return None;
+    }
+    Some((number(text, 16)? & 0xFFFF) as u16)
+}
+
+/// Reads places written as ADDRESS or ADDRESS:COUNT, the address in hexadecimal inside WRAM.
+fn places(words: &[&str]) -> Option<Vec<(usize, usize)>> {
+    let mut list: Vec<(usize, usize)> = Vec::new();
+    for i in 0..words.len() {
+        let parts: Vec<&str> = words[i].split(':').collect();
+        let at = number(parts[0], 16)?;
+        let count = if parts.len() == 1 { 1 } else { number(parts[1], 10)? };
+        if parts.len() > 2 || count == 0 || at >= 0x20000 || count > 0x20000 - at {
+            return None;
+        }
+        list.push((at as usize, count as usize));
+    }
+    Some(list)
+}
+
+fn bytes(snes: &Snes, list: &[(usize, usize)], text: &mut String) {
+    for i in 0..list.len() {
+        text.push(' ');
+        for k in 0..list[i].1 {
+            text.push_str(&format!("{:02X}", snes.wram.get(list[i].0 + k)));
+        }
+    }
+}
+
+impl Session {
+    fn frame(&mut self, input: Input) {
+        let mut held = input;
+        loop {
+            self.snes.cycle(&held, &mut self.out);
+            // RESET is pressed for one step, as in `run`.
+            held.reset = false;
+            if self.out.frame {
+                break;
+            }
+        }
+        self.line.push(input);
+        self.drawn = self.out.video.on;
+    }
+
+    fn stepped(&self) -> String {
+        let mut text = format!("ok {}", self.line.len());
+        bytes(&self.snes, &self.watched, &mut text);
+        text
+    }
+
+    /// step PAD1 PAD2 [COUNT], or reset PAD1 PAD2.
+    fn step(&mut self, words: &[&str], reset: bool) -> String {
+        let most = if reset { 2 } else { 3 };
+        if words.len() < 2 || words.len() > most {
+            return error("wrong number of words");
+        }
+        let (Some(first), Some(second)) = (pad(words[0]), pad(words[1])) else {
+            return error("a pad is four hexadecimal digits");
+        };
+        let count = if words.len() == 3 { number(words[2], 10) } else { Some(1) };
+        let Some(count) = count else {
+            return error("bad count");
+        };
+        if count > MOST_FRAMES {
+            return error("too many frames");
+        }
+        for _ in 0..count {
+            self.frame(Input { pads: [first, second], reset });
+        }
+        self.stepped()
+    }
+
+    /// play PAD1..: one frame for each word, with nothing on the second controller.
+    fn play(&mut self, words: &[&str]) -> String {
+        let mut pads: Vec<u16> = Vec::new();
+        for i in 0..words.len() {
+            match pad(words[i]) {
+                Some(p) => pads.push(p),
+                None => return error("a pad is four hexadecimal digits"),
+            }
+        }
+        for i in 0..pads.len() {
+            self.frame(Input { pads: [pads[i], 0], reset: false });
+        }
+        self.stepped()
+    }
+
+    fn find(&self, slot: u64) -> Option<usize> {
+        for i in 0..self.saved.len() {
+            if self.saved[i].slot == slot {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn slots(&mut self, command: &str, words: &[&str]) -> String {
+        if words.len() != 1 {
+            return error("wrong number of words");
+        }
+        let Some(slot) = number(words[0], 10) else {
+            return error("bad slot");
+        };
+        if slot >= MOST_SLOTS {
+            return error("bad slot");
+        }
+        let place = self.find(slot);
+        if command == "save" {
+            let state = snes::state::save(&self.snes);
+            let made = Saved { slot, state, line: self.line.clone(), known: self.known };
+            match place {
+                Some(i) => self.saved[i] = made,
+                None => self.saved.push(made),
+            }
+            return self.stepped();
+        }
+        let Some(i) = place else {
+            return error("nothing is saved there");
+        };
+        if command == "drop" {
+            self.saved.swap_remove(i);
+            return String::from("ok");
+        }
+        // These bytes came from `save`, so they cannot be refused.
+        let _ = snes::state::load(&mut self.snes, &self.saved[i].state);
+        self.line = self.saved[i].line.clone();
+        self.known = self.saved[i].known;
+        self.drawn = false;
+        self.stepped()
+    }
+
+    fn write(&mut self, command: &str, path: &str) -> String {
+        if path.is_empty() {
+            return error("no path");
+        }
+        let data = if command == "movie" {
+            if !self.known {
+                return error("a state from a file does not say how it was reached");
+            }
+            movie::write(&self.line).into_bytes()
+        } else if command == "png" {
+            if !self.drawn {
+                return error("the last frame was not drawn: say `picture on` before the step");
+            }
+            png::encode(&run::colours(&self.out.video.pixels), 512, 240)
+        } else {
+            snes::state::save(&self.snes)
+        };
+        if std::fs::write(path, &data).is_err() {
+            return error("cannot write there");
+        }
+        format!("ok {}", data.len())
+    }
+
+    fn load_file(&mut self, path: &str) -> String {
+        let Ok(data) = std::fs::read(path) else {
+            return error("cannot read there");
+        };
+        // A load that fails leaves a console that is not to be used, so the old one is put back.
+        let before = snes::state::save(&self.snes);
+        if !snes::state::load(&mut self.snes, &data) {
+            let _ = snes::state::load(&mut self.snes, &before);
+            return error("this savestate is damaged or of another cartridge");
+        }
+        self.line.clear();
+        self.known = false;
+        self.drawn = false;
+        self.stepped()
+    }
+
+    fn look(&mut self, command: &str, words: &[&str]) -> String {
+        let Some(list) = places(words) else {
+            return error("a place is ADDRESS or ADDRESS:COUNT, inside 00000-1FFFF");
+        };
+        if command == "watch" {
+            self.watched = list;
+            return self.stepped();
+        }
+        let mut text = String::from("ok");
+        bytes(&self.snes, &list, &mut text);
+        text
+    }
+
+    /// One command, which gives one line back.
+    fn command(&mut self, line: &str) -> String {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            return error("no command");
+        }
+        let rest = &words[1..];
+        match words[0] {
+            "step" => self.step(rest, false),
+            "reset" => self.step(rest, true),
+            "play" => self.play(rest),
+            "peek" | "watch" => self.look(words[0], rest),
+            "save" | "load" | "drop" => self.slots(words[0], rest),
+            // A path is the rest of the line, so it may have spaces in it.
+            "movie" | "png" | "save-file" => self.write(words[0], line[words[0].len()..].trim()),
+            "load-file" => self.load_file(line[words[0].len()..].trim()),
+            "hash" => format!("ok {:016x}", run::hash(&snes::state::save(&self.snes))),
+            "picture" => {
+                if rest.len() != 1 || (rest[0] != "on" && rest[0] != "off") {
+                    return error("picture on, or picture off");
+                }
+                self.out.video.on = rest[0] == "on";
+                String::from("ok")
+            }
+            _ => error("no such command"),
+        }
+    }
+}
+
+fn reply(output: &mut io::StdoutLock, text: &str) -> bool {
+    let line = format!("{}\n", text);
+    output.write_all(line.as_bytes()).is_ok() && output.flush().is_ok()
+}
+
+pub fn pipe(options: &Options) -> bool {
+    let Some(snes) = run::console(options) else {
+        return false;
+    };
+    let mut session = Session {
+        snes,
+        out: Output::new(true),
+        line: Vec::new(),
+        known: options.load.is_empty(),
+        drawn: false,
+        saved: Vec::new(),
+        watched: Vec::new(),
+    };
+    session.out.video.on = false;
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    if !reply(&mut output, "ok snesbreaker-pipe 1") {
+        return false;
+    }
+    let mut data: Vec<u8> = Vec::new();
+    loop {
+        data.clear();
+        match input.read_until(b'\n', &mut data) {
+            Ok(0) => return true,
+            Ok(_) => {}
+            Err(_) => {
+                say("snesbreaker: cannot read the commands\n");
+                return false;
+            }
+        }
+        let text = match std::str::from_utf8(&data) {
+            Ok(line) => line.trim(),
+            Err(_) => "",
+        };
+        if text == "quit" {
+            return reply(&mut output, "ok");
+        }
+        let answer = session.command(text);
+        if !reply(&mut output, &answer) {
+            return false;
+        }
+    }
+}

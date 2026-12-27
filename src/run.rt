@@ -76,6 +76,8 @@ impl Options {
             "--power-on-sound-ram" => self.on.sound_ram = (n & 0xFF) as u8,
             "--power-on-vram" => self.on.vram = (n & 0xFF) as u8,
             "--power-on-apu-hz" => self.on.apu_hz = (n & 0xFFFFFF) as u32,
+            "--power-on-line" => self.on.v = (n & 0x1FF) as u16,
+            "--power-on-clock" => self.on.h = (n & 0x7FF) as u16,
             "--power-on-apu-phase" => self.on.apu_phase = (n & 0xFF) as u8,
             _ => return false,
         }

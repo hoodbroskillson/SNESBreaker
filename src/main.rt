@@ -6,6 +6,7 @@
 
 mod boot;
 mod movie;
+mod pipe;
 mod png;
 mod run;
 mod search;
@@ -18,6 +19,8 @@ const USAGE: &str = "usage: snesbreaker run ROM [--frames N] [--png FILE [--shot
            [--load-state FILE] [--save-state FILE]
            [--power-on-wram N] [--power-on-sound-ram N] [--power-on-vram N]
            [--power-on-apu-hz N] [--power-on-apu-phase N]
+           [--power-on-line N] [--power-on-clock N]
+       snesbreaker pipe ROM [--load-state FILE] [--region ntsc|pal] [--ipl FILE] [--power-on-... N]
 ";
 
 pub fn say(text: &str) {
@@ -67,9 +70,9 @@ fn main() -> ExitCode {
     if args.len() > 2 && args[1] == "search" {
         return search::search(&args[2..]);
     }
-    let good = if args.len() > 2 && args[1] == "run" {
+    let good = if args.len() > 2 && (args[1] == "run" || args[1] == "pipe") {
         match parse(&args[2..]) {
-            Some(options) => run::run(&options),
+            Some(options) => if args[1] == "pipe" { pipe::pipe(&options) } else { run::run(&options) },
             None => {
                 say(USAGE);
                 false
