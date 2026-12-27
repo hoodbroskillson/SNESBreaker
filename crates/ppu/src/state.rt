@@ -69,6 +69,7 @@ pub fn save(ppu: &Ppu, out: &mut Vec<u8>) {
     put_bool(out, ppu.range_over);
     put_bool(out, ppu.time_over);
     put_u16(out, ppu.mosaic_line);
+    put_u8(out, ppu.mosaic_size);
     ppu.vram.save(out);
 }
 
@@ -118,4 +119,5 @@ fn load_beam(ppu: &mut Ppu, from: &mut Reader) {
     ppu.range_over = from.bool();
     ppu.time_over = from.bool();
     ppu.mosaic_line = from.u16();
+    ppu.mosaic_size = from.u8();
 }

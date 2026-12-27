@@ -2,7 +2,7 @@
 #![dialect(Rust)]
 
 use crate::Ppu;
-use crate::background::{CLEAR, Dot, blocky};
+use crate::background::{CLEAR, Dot, blocky, coarse};
 
 /// 13 bits, signed.
 fn signed13(value: u16) -> i32 {
@@ -50,7 +50,9 @@ pub fn dot(ppu: &Ppu, layer: usize, x: u16) -> Dot {
     if layer > 1 || (layer == 1 && !extra) {
         return CLEAR;
     }
-    let (px, line) = blocky(ppu, layer, x);
+    // Background 2's mosaic goes down by background 1's switch, and across by its own.
+    // Anomie's regs.txt, $2106.
+    let (px, line) = blocky(ppu, coarse(ppu, layer), coarse(ppu, 0), x);
     let value = number(ppu, px, line);
     if layer == 0 {
         Dot { number: value, base: 0, palette: 0, high: false }

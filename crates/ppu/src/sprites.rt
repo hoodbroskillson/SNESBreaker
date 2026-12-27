@@ -7,7 +7,6 @@ use crate::Ppu;
 struct Sprite {
     /// 0-511, where 256 and up are left of the screen.
     x: u16,
-    y: u8,
     tile: u16,
     palette: u16,
     priority: u16,
@@ -22,7 +21,6 @@ fn sprite(ppu: &Ppu, number: u8) -> Sprite {
     let flags = ppu.oam[at + 3];
     Sprite {
         x: (ppu.oam[at] as u16) | (((extra & 1) as u16) << 8),
-        y: ppu.oam[at + 1],
         tile: (ppu.oam[at + 2] as u16) | (((flags & 1) as u16) << 8),
         palette: ((flags >> 1) & 7) as u16,
         priority: ((flags >> 4) & 3) as u16,
@@ -36,33 +34,62 @@ fn sprite(ppu: &Ppu, number: u8) -> Sprite {
 const WIDTH: [u16; 16] = [8, 8, 8, 16, 16, 32, 16, 16, 16, 32, 64, 32, 64, 64, 32, 32];
 const HEIGHT: [u16; 16] = [8, 8, 8, 16, 16, 32, 32, 32, 16, 32, 64, 32, 64, 64, 64, 32];
 
-fn size(ppu: &Ppu, large: bool) -> (u16, u16) {
-    let at = ((ppu.regs[1] >> 5) as usize) + (if large { 8 } else { 0 });
-    let halved = (ppu.regs[0x33] & 2) != 0;
-    let height = HEIGHT[at & 15];
-    (WIDTH[at & 15], if halved { height >> 1 } else { height })
+/// The two sizes in use, and whether interlace shows a sprite at half its height.
+struct Sizes {
+    small: (u16, u16),
+    large: (u16, u16),
+    halved: bool,
 }
 
-/// The row of the sprite that `line` crosses, if it does.
-fn row(ppu: &Ppu, sprite: &Sprite, line: u16) -> Option<u16> {
-    let (width, height) = size(ppu, sprite.large);
-    let row = line.wrapping_sub(1).wrapping_sub(sprite.y as u16) & 0xFF;
+fn sizes(ppu: &Ppu) -> Sizes {
+    let at = (ppu.regs[1] >> 5) as usize;
+    let halved = (ppu.regs[0x33] & 2) != 0;
+    // The two undocumented choices have small sprites of 16x32. With interlace those lose their
+    // lower half. https://snes.nesdev.org/wiki/Errata
+    let cut = halved && at >= 6;
+    Sizes {
+        small: (WIDTH[at & 15], if cut { 16 } else { HEIGHT[at & 15] }),
+        large: (WIDTH[(at + 8) & 15], HEIGHT[(at + 8) & 15]),
+        halved,
+    }
+}
+
+/// The row of sprite `number` that `line` crosses, if it does and if the sprite counts.
+fn row(ppu: &Ppu, sizes: &Sizes, number: u8, line: u16) -> Option<u16> {
+    let at = ((number & 127) as usize) * 4;
+    let row = line.wrapping_sub(1).wrapping_sub(ppu.oam[at + 1] as u16) & 0xFF;
+    // No sprite is taller than this, so most leave here.
+    if row >= 64 {
+        return None;
+    }
+    let extra = ppu.oam[512 + at / 16] >> ((number & 3) * 2);
+    let (width, full) = if (extra & 2) != 0 { sizes.large } else { sizes.small };
+    let height = if sizes.halved { full >> 1 } else { full };
     // Sprites wholly off the left edge do not count, but one at exactly -256 does.
-    let seen = sprite.x <= 256 || sprite.x.wrapping_add(width) > 512;
+    // https://snes.nesdev.org/wiki/Errata
+    let x = (ppu.oam[at] as u16) | (((extra & 1) as u16) << 8);
+    let seen = x <= 256 || x.wrapping_add(width) > 512;
     if row < height && seen { Some(row) } else { None }
 }
 
-/// The sprite that is looked at first, and so lies in front.
+/// The sprite that is looked at first, and so lies in front: with OAMADDH's top bit set, the one
+/// that the OAM address points at. That is the address which steps, not the one that was written.
+/// Anomie's regs.txt, "Sprites".
 fn first(ppu: &Ppu) -> u8 {
-    if (ppu.regs[3] & 0x80) != 0 { ((ppu.oam_reload >> 1) & 127) as u8 } else { 0 }
+    if (ppu.regs[3] & 0x80) != 0 { ((ppu.oam_at >> 2) & 127) as u8 } else { 0 }
 }
 
-/// How many of the sprite's tiles are on the screen, of `width` pixels from `x`.
+/// Whether a tile of a sprite at `from` counts and is fetched, when its left edge is at `x`: if any
+/// of it is on the screen, or if the sprite is at -256.
+fn fetched(from: u16, x: u16) -> bool {
+    x < 256 || x > 504 || from == 256
+}
+
+/// How many of the sprite's tiles count, of `width` pixels from `x`.
 fn tiles_seen(x: u16, width: u16) -> u16 {
     let mut seen: u16 = 0;
     for i in 0..8u16 {
-        let left = x.wrapping_add(i * 8) & 511;
-        if i * 8 < width && (left < 256 || left > 504 || x == 256) {
+        if i * 8 < width && fetched(x, x.wrapping_add(i * 8) & 511) {
             seen = seen.wrapping_add(1);
         }
     }
@@ -74,30 +101,46 @@ pub fn overflow(ppu: &Ppu, line: u16) -> (bool, bool) {
     let mut sprites = 0u16;
     let mut tiles = 0u16;
     let start = first(ppu);
+    let sizes = sizes(ppu);
     for i in 0..128u8 {
-        let it = sprite(ppu, start.wrapping_add(i) & 127);
-        if row(ppu, &it, line).is_some() {
+        let number = start.wrapping_add(i) & 127;
+        if row(ppu, &sizes, number, line).is_some() {
             sprites = sprites.wrapping_add(1);
-            if sprites <= 32 {
-                let (width, _) = size(ppu, it.large);
-                tiles = tiles.wrapping_add(tiles_seen(it.x, width));
+            if sprites > 32 {
+                return (true, tiles > 34);
             }
+            let it = sprite(ppu, number);
+            tiles = tiles.wrapping_add(tiles_seen(it.x, if it.large { sizes.large.0 } else { sizes.small.0 }));
         }
     }
-    (sprites > 32, tiles > 34)
+    (false, tiles > 34)
+}
+
+/// Whether more than 32 of a line's sprites are among the first `looked` that are looked at.
+pub fn crowded(ppu: &Ppu, line: u16, looked: u16) -> bool {
+    let mut sprites = 0u16;
+    let start = first(ppu);
+    let sizes = sizes(ppu);
+    for i in 0..128u8 {
+        if (i as u16) < looked && row(ppu, &sizes, start.wrapping_add(i) & 127, line).is_some() {
+            sprites = sprites.wrapping_add(1);
+        }
+    }
+    sprites > 32
 }
 
 /// The sprites' pixels on a line: colour number 1-255 in the low byte, priority in bits 8-9.
 /// Up to 32 sprites are found from the front; their tiles are fetched from the back, 34 at most,
-/// so that what is lost is in front.
+/// so that what is lost is in front. https://snes.nesdev.org/wiki/Sprites
 pub fn line(ppu: &Ppu, line: u16) -> [u16; 256] {
     let mut out = [0u16; 256];
     let mut found = [0u8; 32];
     let mut count = 0usize;
     let start = first(ppu);
+    let sizes = sizes(ppu);
     for i in 0..128u8 {
         let number = start.wrapping_add(i) & 127;
-        if count < 32 && row(ppu, &sprite(ppu, number), line).is_some() {
+        if count < 32 && row(ppu, &sizes, number, line).is_some() {
             found[count] = number;
             count += 1;
         }
@@ -105,9 +148,9 @@ pub fn line(ppu: &Ppu, line: u16) -> [u16; 256] {
     let mut left = 34u16;
     for i in 0..32usize {
         if i < count {
-            let it = sprite(ppu, found[(count - 1 - i) & 31]);
-            if let Some(at) = row(ppu, &it, line) {
-                left = draw(ppu, &it, at, left, &mut out);
+            let number = found[(count - 1 - i) & 31];
+            if let Some(at) = row(ppu, &sizes, number, line) {
+                left = draw(ppu, &sizes, &sprite(ppu, number), at, left, &mut out);
             }
         }
     }
@@ -115,22 +158,17 @@ pub fn line(ppu: &Ppu, line: u16) -> [u16; 256] {
 }
 
 /// Draws one sprite's row, and returns how many tiles may still be fetched.
-fn draw(ppu: &Ppu, it: &Sprite, row: u16, budget: u16, out: &mut [u16; 256]) -> u16 {
-    let (width, height) = size(ppu, it.large);
-    let halved = (ppu.regs[0x33] & 2) != 0;
-    let mut y = row;
-    if halved {
-        y = (row << 1) | (if ppu.field { 1 } else { 0 });
-    }
+fn draw(ppu: &Ppu, sizes: &Sizes, it: &Sprite, row: u16, budget: u16, out: &mut [u16; 256]) -> u16 {
+    let (width, height) = if it.large { sizes.large } else { sizes.small };
+    let mut y = if sizes.halved { (row << 1) | (if ppu.field { 1 } else { 0 }) } else { row };
     if it.flip_y {
-        // Tall sprites flip each square half by itself.
-        let full = if halved { height << 1 } else { height };
-        y = if full > width && width > 0 { flip_half(y, width) } else { full.wrapping_sub(1).wrapping_sub(y) };
+        // Tall sprites flip each square half by itself. https://snes.nesdev.org/wiki/Errata
+        y = if height > width { flip_half(y, width) } else { height.wrapping_sub(1).wrapping_sub(y) };
     }
     let mut left = budget;
     for i in 0..8u16 {
         let x = it.x.wrapping_add(i * 8) & 511;
-        if i * 8 < width && left > 0 && (x < 256 || x > 504) {
+        if i * 8 < width && left > 0 && fetched(it.x, x) {
             left -= 1;
             let column = if it.flip_x { (width >> 3).wrapping_sub(1).wrapping_sub(i) } else { i };
             tile(ppu, it, x, column, y, out);
