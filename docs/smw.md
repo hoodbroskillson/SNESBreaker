@@ -63,7 +63,7 @@ was checked by `tools/smw/addresses.py` except where it says otherwise.
 | 009D | not 0 stops everything else (K) | 30 while he dies |
 | 0DBE | lives less one (K) | 4, and 3 after a death |
 | 0DBF | coins (K) | 11 at the end of the movie |
-| 0F30 | counts frames down to one unit of the clock (M) | 41 frames a unit; the map says 40 |
+| 0F30 | counts frames down to one unit of the clock (M) | 41 frames a unit: it is set to 40 and counts to below 0 |
 | 0F31-0F33 | the clock's three digits (M) | as said |
 | 13BF | number of the level (K) | 2A for Yoshi's Island 2 |
 | 13D4 | paused (K) | 1 after Start |

@@ -7,7 +7,7 @@ what it does not find is not there.
 ```sh
 snesbreaker search ROM [--load-state FILE] [--start-movie FILE] [--start-frames N] \
     --buttons SET[,SET]... --goal COND... [--avoid COND]... --max-depth N [--max-states N] \
-    [--write-movie FILE] [--beam N --score PLACE[,PLACE]... [--score-min]]
+    [--threads N] [--write-movie FILE] [--beam N --score PLACE[,PLACE]... [--score-min]]
 ```
 
 - **The start** is power-on, or the savestate, followed by the start movie, or its first N frames.
@@ -21,6 +21,8 @@ snesbreaker search ROM [--load-state FILE] [--start-movie FILE] [--start-frames 
 - **The goal** is reached when all `--goal` conditions hold as a frame ends. An input is refused if any
   `--avoid` condition holds at any frame's end on its way, the start and the end included.
 - `--max-states` (20000) is the most states kept in all, or in one layer of a beam search.
+- `--threads` (one for each processor) is how many consoles play side by side. It changes nothing but the
+  time: results are taken in a fixed order.
 - `--write-movie` writes the start movie and the input found. Play it with `run`, and with the same
   `--load-state` and power-on options.
 
@@ -73,8 +75,9 @@ panic, always ends. A trial is not a proof; only a build with Bazel gives a verd
 
 **What is assumed**, and not in any contract:
 
-- The record is true (`Faithful`): that the ten or so lines in `Search::step` and `expand` write down
-  what the frame that they just played did. That needs a formal account of `Snes::cycle`.
+- The record is true (`Faithful`): that the few lines in `Player::play` (crates/search/src/play.rt),
+  `play` (src/search.rt), which spreads the frames over threads, and `Search::note` write down for each
+  state and move what that frame did. That needs a formal account of `Snes::cycle`.
 - A savestate holds everything that matters later, so that loading one gives a console that behaves
   as the one saved. The replay of a found input does not rely on this, but its minimality does, and
   so does every negative answer.
@@ -103,7 +106,6 @@ own from the start, fail as well, and give the same numbers of new states at dep
 
 - **Memory.** A savestate has 266 KB, but states are alike: each different page of 128 bytes is kept once,
   and so is each list of pages. In the search above that comes to about 0.6 KB a state.
-- **Speed.** About 340 frames a second without a picture, on one core of a shared machine (2.9 ms a
-  frame); about 230 in the search. Of the search's time some 15% goes to savestates (naming pages
-  6-9%, loading 5-6%). Of a plain run's, about a third is the sound unit, and nearly all the rest the
-  CPU's cycles and the clock that moves in steps of two.
+- **Speed.** On four shared cores the search plays about 780 frames a second (1284 frames in 1.65 s),
+  and one core about 290. A plain run without a picture plays about 370 on one core. Of that a quarter is
+  the clock with the beam and the sound unit's cycles, and most of the rest the two processors.

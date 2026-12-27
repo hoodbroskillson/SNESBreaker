@@ -6,20 +6,26 @@ use crate::{movie, number, print, say};
 use search::beam::Order;
 use search::bfs::{Layer, Search};
 use search::frame::frame;
+use search::play::{Batch, Played, Player};
 use search::rules::{Class, Cond, Op, Place, classify};
 use search::wide::Beam;
 use search::{Query, Verdict};
 use snes::{Input, Output, Snes};
 use std::process::ExitCode;
+use std::thread;
 
 pub const USAGE: &str = "       snesbreaker search ROM [--load-state FILE] [--start-movie FILE] [--start-frames N]
            --buttons SET[,SET]... --goal COND... [--avoid COND]... --max-depth N [--max-states N]
-           [--write-movie FILE] [--beam N --score PLACE[,PLACE]... [--score-min]]
+           [--threads N] [--write-movie FILE] [--beam N --score PLACE[,PLACE]... [--score-min]]
            [--region ntsc|pal] [--ipl FILE] [--power-on-... N]
          SET is `-` or buttons joined by `+`: b y select start up down left right a x l r
          PLACE is a WRAM address, as 0100 or 7E0100, then .w or .l for two or three bytes, then &MASK
          COND is PLACE, one of == != < <= > >=, and a number. All these numbers are hexadecimal.
 ";
+
+const MOST_THREADS: usize = 256;
+/// Frames given to each thread at a time. Each one brings back a savestate of 266 KB.
+const JOBS_EACH: usize = 16;
 
 const NAMES: [&str; 12] = ["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r"];
 
@@ -29,6 +35,7 @@ struct Job {
     /// How much of the movie to play first; all of it if not told.
     frames: Option<u64>,
     query: Query,
+    threads: usize,
     beam: usize,
     scores: Vec<Place>,
     least: bool,
@@ -94,6 +101,7 @@ impl Job {
             movie: String::new(),
             frames: None,
             query,
+            threads: 0,
             beam: 0,
             scores: Vec::new(),
             least: false,
@@ -117,6 +125,7 @@ impl Job {
             "--avoid" => self.query.avoids.push(condition(value)?),
             "--max-depth" => self.query.depth = number(value, 10)?,
             "--max-states" => self.query.max_states = number(value, 10)? as usize,
+            "--threads" => self.threads = number(value, 10)? as usize,
             "--write-movie" => self.write = String::from(value),
             "--beam" => self.beam = number(value, 10)? as usize,
             "--score" => {
@@ -142,7 +151,7 @@ impl Job {
             bytes += self.scores[i].size as usize;
         }
         !self.options.rom.is_empty() && !q.moves.is_empty() && q.moves.len() <= 4096 && !q.goals.is_empty()
-            && q.depth > 0 && q.max_states > 0 && bytes <= 8 && (self.beam > 0) == (bytes > 0)
+            && q.depth > 0 && self.threads <= MOST_THREADS && q.max_states > 0 && bytes <= 8 && (self.beam > 0) == (bytes > 0)
             && (self.beam > 0 || !self.least)
     }
 }
@@ -260,6 +269,61 @@ fn write(job: &Job, inputs: &[Input], path: &[u16]) -> bool {
     true
 }
 
+/// The consoles that play a search's frames, one for each thread.
+fn crew(job: &Job) -> Option<Vec<Player>> {
+    let mut count = job.threads;
+    if count == 0 {
+        count = match thread::available_parallelism() {
+            Ok(n) => n.get().min(MOST_THREADS),
+            Err(_) => 1,
+        };
+    }
+    let mut players: Vec<Player> = Vec::new();
+    for _ in 0..count {
+        players.push(Player::new(run::console(&job.options)?));
+    }
+    Some(players)
+}
+
+/// Job n of the batch and every `count`th one after it.
+fn share(player: &mut Player, n: usize, count: usize, batch: &Batch, query: &Query, scores: &[Place]) -> Vec<Option<Played>> {
+    let mut part: Vec<Option<Played>> = Vec::new();
+    let mut k = n;
+    while k < batch.jobs.len() {
+        part.push(player.play(batch, k, query, scores));
+        k += count;
+    }
+    part
+}
+
+/// Plays a batch and puts the results in the order of its jobs. This thread is one of the players:
+/// if it only waited, it would take a processor from one of them.
+fn play(players: &mut [Player], batch: &Batch, query: &Query, scores: &[Place]) -> Vec<Option<Played>> {
+    let count = players.len();
+    let Some((mine, others)) = players.split_first_mut() else {
+        return Vec::new();
+    };
+    let parts: Vec<Vec<Option<Played>>> = thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for (n, player) in others.iter_mut().enumerate() {
+            threads.push(scope.spawn(move || share(player, n + 1, count, batch, query, scores)));
+        }
+        let mut parts = Vec::new();
+        parts.push(share(mine, 0, count, batch, query, scores));
+        for thread in threads {
+            parts.push(thread.join().unwrap_or_default());
+        }
+        parts
+    });
+    let mut from: Vec<_> = parts.into_iter().map(|part| part.into_iter()).collect();
+    let mut all: Vec<Option<Played>> = Vec::with_capacity(batch.jobs.len());
+    for k in 0..batch.jobs.len() {
+        // A thread that failed leaves None, which stops the search.
+        all.push(from[k % count].next().unwrap_or(None));
+    }
+    all
+}
+
 fn row(sum: &Layer, more: &str, weight: usize) {
     print(&format!(
         "depth {} states {}{} frames {} known {} avoided {} memory {} KiB\n",
@@ -267,12 +331,15 @@ fn row(sum: &Layer, more: &str, weight: usize) {
     ));
 }
 
-fn exact(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
+fn exact(job: &Job, inputs: &[Input], snes: &Snes, players: &mut [Player], query: Query) -> u8 {
     let depth = query.depth;
     let mut search = Search::new(snes, query);
     while search.going() {
-        let sum = search.layer();
-        row(&sum, "", search.weight());
+        let batch = search.batch(players.len() * JOBS_EACH);
+        let played = play(players, &batch, &search.query, &[]);
+        if let Some(sum) = search.take(played) {
+            row(&sum, "", search.weight());
+        }
     }
     let kept = "that keeps clear of what is to be avoided";
     match search.verdict() {
@@ -318,7 +385,7 @@ fn exact(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
     }
 }
 
-fn wide(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
+fn wide(job: &Job, inputs: &[Input], snes: &Snes, players: &mut [Player], query: Query) -> u8 {
     print("beam search: what it finds is an upper bound only, and finding nothing shows nothing\n");
     let order = if job.least { Order::Min } else { Order::Max };
     if classify(&snes.wram, &query.goals, &query.avoids) != Class::Live {
@@ -327,8 +394,11 @@ fn wide(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
     }
     let mut beam = Beam::new(snes, query, job.scores.clone(), order, job.beam);
     while beam.going() {
-        let sum = beam.layer();
-        row(&sum, &format!(" kept {} best {:X}", beam.kept(), beam.best), beam.weight());
+        let batch = beam.batch(players.len() * JOBS_EACH);
+        let played = play(players, &batch, &beam.query, &beam.places);
+        if let Some(sum) = beam.take(played) {
+            row(&sum, &format!(" kept {} best {:X}", beam.kept(), beam.best), beam.weight());
+        }
     }
     match &beam.found {
         Some(path) => {
@@ -358,6 +428,9 @@ pub fn search(args: &[String]) -> ExitCode {
     let Some(snes) = begin(&job, &inputs) else {
         return ExitCode::from(3);
     };
+    let Some(mut players) = crew(&job) else {
+        return ExitCode::from(3);
+    };
     let q = &job.query;
     let query = Query {
         moves: q.moves.clone(),
@@ -367,9 +440,9 @@ pub fn search(args: &[String]) -> ExitCode {
         max_states: q.max_states,
     };
     let code = if job.beam > 0 {
-        wide(&job, &inputs, snes, query)
+        wide(&job, &inputs, &snes, &mut players, query)
     } else {
-        exact(&job, &inputs, snes, query)
+        exact(&job, &inputs, &snes, &mut players, query)
     };
     ExitCode::from(code)
 }

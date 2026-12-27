@@ -15,6 +15,8 @@ const FIRST_DOT: u16 = 88;
 /// The automatic pad reading begins between dots 32.5 and 95.5.
 const PADS_FROM: u16 = 130;
 const PADS_TO: u16 = 382;
+const REFRESH_FROM: u16 = 532;
+const REFRESH_TO: u16 = 539;
 const BLANK_AT: u16 = 1096;
 const HDMA_AT: u16 = 1104;
 const DRAWN_AT: u16 = 1112;
@@ -71,8 +73,15 @@ impl Snes {
 
     /// Lets `clocks` master clocks pass, for everything but the CPU.
     pub fn advance(&mut self, clocks: u8, out: &mut Output) {
-        for _ in 0..(clocks >> 1) {
-            self.tick(out);
+        if self.uneventful(clocks) {
+            let whole = clocks & 0xFE;
+            self.h = self.h.wrapping_add(whole as u16);
+            self.clock = self.clock.wrapping_add(whole as u32);
+            self.irq_hold = self.irq_hold.saturating_sub(whole);
+        } else {
+            for _ in 0..(clocks >> 1) {
+                self.tick(out);
+            }
         }
         self.dma_clocks = self.dma_clocks.wrapping_add(clocks as u32);
         let share = apu_share(self.pal);
@@ -87,6 +96,20 @@ impl Snes {
                 }
             }
         }
+    }
+
+    /// True if `tick` would only count in each of these clocks. It may say false needlessly.
+    fn uneventful(&self, clocks: u8) -> bool {
+        let to = self.h.wrapping_add(clocks as u16);
+        let between = (self.h >= HDMA_SETUP_AT && to < REFRESH_FROM)
+            || (self.h >= REFRESH_TO && to < HDMA_AT)
+            || (self.h >= DRAWN_AT && to < 1360);
+        if !between || self.auto_left != 0 || self.v == self.ppu.blank_line() {
+            return false;
+        }
+        // Without HTIME, or with 0 there, the timer hits only before HDMA_SETUP_AT.
+        let hit = (self.htime & 0x1FF) * 4 + 14;
+        (self.nmitimen & 0x10) == 0 || hit <= self.h || hit > to
     }
 
     /// Two master clocks.
@@ -134,7 +157,7 @@ impl Snes {
             }
             // WRAM is refreshed at 538 in the first line, and then at the multiple of 8 clocks
             // later that is nearest to 536: so at 534 and 538 in turn.
-            532..=539 => {
+            REFRESH_FROM..=REFRESH_TO => {
                 if (self.clock & 7) == 2 {
                     self.refresh = true;
                 }

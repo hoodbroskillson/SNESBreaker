@@ -179,6 +179,17 @@ class Grid(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertRegex(text, rf"(?m)^gave up at 30 states, none within depth {len(layers) - 1}$")
 
+    def test_threads(self):
+        """How many play must not show, wherever in a batch the search ends."""
+        for more in ([], ["--avoid", "12!=0"], ["--max-states", 7], ["--beam", 5, "--score", "10"],
+                     ["--beam", 5, "--score", "10", "--max-states", 9]):
+            with self.subTest(more=more):
+                words = [*self.WORDS, "--max-depth", 4, *more]
+                one = search(self.rom, *words, "--threads", 1)
+                self.assertGreater(len(one[2]), 0)
+                for n in (2, 3, 7):
+                    self.assertEqual(search(self.rom, *words, "--threads", n), one)
+
     def test_beam_claims_little(self):
         words = [*self.WORDS, "--max-depth", 9, "--beam", 2, "--score", "10"]
         code, text, _ = search(self.rom, *words)

@@ -5,12 +5,12 @@
 #![dialect(Rust)]
 
 use crate::beam::{Order, best_score, select};
-use crate::frame::frame;
-use crate::rules::{Class, Place, classify, score};
+use crate::play::{self, Batch, Cursor, Played};
+use crate::rules::{Class, Place};
 use crate::store::{Kept, Store};
 use crate::tree::SearchTree;
 use crate::{Query, bfs::Layer};
-use snes::{Input, Output, Snes};
+use snes::Snes;
 
 #[derive(Clone, Copy)]
 struct Kid {
@@ -20,14 +20,20 @@ struct Kid {
 }
 
 pub struct Beam {
-    snes: Snes,
-    out: Output,
     pub query: Query,
-    scores: Vec<Place>,
+    pub places: Vec<Place>,
     order: Order,
     width: usize,
     store: Store,
     kept: Vec<Kid>,
+    /// Their numbers in the store, and how far their moves have been tried.
+    parents: Vec<usize>,
+    cursor: Cursor,
+    /// The layer being made: its states, and for each one its place and its score.
+    next: Store,
+    kids: Vec<Kid>,
+    scores: Vec<u64>,
+    sum: Layer,
     tree: SearchTree,
     depth: u64,
     pub best: u64,
@@ -39,18 +45,22 @@ pub struct Beam {
 
 impl Beam {
     /// The start must be live.
-    pub fn new(snes: Snes, query: Query, scores: Vec<Place>, order: Order, width: usize) -> Beam {
+    pub fn new(snes: &Snes, query: Query, places: Vec<Place>, order: Order, width: usize) -> Beam {
         let mut store = Store::new();
-        let kept = store.put(&snes::state::save(&snes));
+        let kept = store.put(&snes::state::save(snes));
         Beam {
-            snes,
-            out: Output::new(false),
             query,
-            scores,
+            places,
             order,
             width,
             store,
             kept: vec![Kid { state: 0, node: 0 }],
+            parents: vec![0],
+            cursor: Cursor { parent: 0, mv: 0 },
+            next: Store::new(),
+            kids: Vec::new(),
+            scores: Vec::new(),
+            sum: Layer::new(1),
             tree: SearchTree::new(),
             depth: 0,
             best: 0,
@@ -71,59 +81,78 @@ impl Beam {
         self.kept.len()
     }
 
-    pub fn layer(&mut self) -> Layer {
-        self.depth = self.depth.saturating_add(1);
-        let mut sum = Layer { depth: self.depth, states: 0, frames: 0, known: 0, avoided: 0 };
-        let mut next = Store::new();
-        let mut kids: Vec<Kid> = Vec::new();
-        let mut scores: Vec<u64> = Vec::new();
-        let parents = self.kept.clone();
-        for i in 0..parents.len() {
-            let parent = parents[i];
-            let bytes = self.store.get(parent.state);
-            for j in 0..self.query.moves.len() {
-                if self.found.is_none() && !self.stopped {
-                    self.step(&bytes, parent.node, j, &mut next, &mut kids, &mut scores, &mut sum);
-                }
+    /// The next frames to play, at most `most`, all of the same depth.
+    pub fn batch(&self, most: usize) -> Batch {
+        play::batch(&self.store, &self.parents, self.cursor, &self.query.moves, most)
+    }
+
+    /// Takes what the batch's jobs came to, in their order. Gives the layer's sums if that was the
+    /// last of the layer.
+    pub fn take(&mut self, played: Vec<Option<Played>>) -> Option<Layer> {
+        for i in 0..played.len() {
+            if self.found.is_none() && !self.stopped {
+                self.note(&played[i]);
             }
         }
-        sum.states = kids.len();
-        self.best = best_score(&scores, self.order).unwrap_or(0);
-        let chosen = select(&scores, self.width, self.order);
+        let over = self.cursor.parent >= self.parents.len() || self.query.moves.is_empty();
+        if self.found.is_none() && !self.stopped && !over {
+            return None;
+        }
+        let mut sum = self.sum;
+        sum.states = self.kids.len();
+        self.choose();
+        self.depth = self.depth.saturating_add(1);
+        self.sum = Layer::new(self.depth.saturating_add(1));
+        Some(sum)
+    }
+
+    /// Keeps the best states of the layer just made, and drops the layer before.
+    fn choose(&mut self) {
+        self.best = best_score(&self.scores, self.order).unwrap_or(0);
+        let chosen = select(&self.scores, self.width, self.order);
         let mut kept: Vec<Kid> = Vec::with_capacity(chosen.len());
+        let mut parents: Vec<usize> = Vec::with_capacity(chosen.len());
         for i in 0..chosen.len() {
-            if chosen[i] < kids.len() {
-                kept.push(kids[chosen[i]]);
+            if chosen[i] < self.kids.len() {
+                let kid = self.kids[chosen[i]];
+                kept.push(kid);
+                parents.push(kid.state);
             }
         }
         self.kept = kept;
-        self.store = next;
-        sum
+        self.parents = parents;
+        self.cursor = Cursor { parent: 0, mv: 0 };
+        self.store = std::mem::replace(&mut self.next, Store::new());
+        self.kids = Vec::new();
+        self.scores = Vec::new();
     }
 
-    fn step(
-        &mut self, bytes: &[u8], parent: usize, j: usize, next: &mut Store, kids: &mut Vec<Kid>,
-        scores: &mut Vec<u64>, sum: &mut Layer,
-    ) {
-        let pad = if j < self.query.moves.len() { self.query.moves[j] } else { 0 };
-        let input = Input { pads: [pad, 0], reset: false };
-        if !snes::state::load(&mut self.snes, bytes) || !frame(&mut self.snes, &input, &mut self.out) {
-            self.stopped = true;
+    /// Notes where the job at the cursor led, and moves the cursor.
+    fn note(&mut self, played: &Option<Played>) {
+        if self.cursor.parent >= self.kept.len() {
             return;
         }
-        sum.frames = sum.frames.saturating_add(1);
-        match classify(&self.snes.wram, &self.query.goals, &self.query.avoids) {
-            Class::Avoid => sum.avoided = sum.avoided.saturating_add(1),
+        let parent = self.kept[self.cursor.parent].node;
+        let j = self.cursor.mv;
+        let pad = if j < self.query.moves.len() { self.query.moves[j] } else { 0 };
+        self.cursor = self.cursor.next(self.query.moves.len());
+        let Some(played) = played else {
+            self.stopped = true;
+            return;
+        };
+        self.sum.frames = self.sum.frames.saturating_add(1);
+        match played.class {
+            Class::Avoid => self.sum.avoided = self.sum.avoided.saturating_add(1),
             Class::Win => {
                 let last = self.tree.push(parent, pad);
                 self.found = Some(self.tree.path(last));
             }
-            Class::Live => match next.put(&snes::state::save(&self.snes)) {
-                Kept::Old(_) => sum.known = sum.known.saturating_add(1),
+            Class::Live => match self.next.put(&played.bytes) {
+                Kept::Old(_) => self.sum.known = self.sum.known.saturating_add(1),
                 Kept::New(state) => {
-                    kids.push(Kid { state, node: self.tree.push(parent, pad) });
-                    scores.push(score(&self.snes.wram, &self.scores));
-                    if kids.len() >= self.query.max_states {
+                    self.kids.push(Kid { state, node: self.tree.push(parent, pad) });
+                    self.scores.push(played.score);
+                    if self.kids.len() >= self.query.max_states {
                         self.stopped = true;
                     }
                 }

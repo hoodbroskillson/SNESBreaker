@@ -1,0 +1,103 @@
+//! Playing frames for a search. This is apart from the bookkeeping so that several threads can play.
+//!
+//! A search hands out a `Batch`, someone plays its jobs, in any order and on any consoles, and gives
+//! the results back in the order of the jobs. So the outcome does not depend on how many play.
+#![dialect(Rust)]
+
+use crate::Query;
+use crate::frame::frame;
+use crate::rules::{Class, Place, classify, score};
+use crate::store::Store;
+use snes::{Input, Output, Snes};
+
+/// One frame to play: from which of the batch's states, and with what buttons.
+#[derive(Clone, Copy)]
+pub struct Job {
+    pub state: usize,
+    pub pad: u16,
+}
+
+pub struct Batch {
+    /// Savestates.
+    pub states: Vec<Vec<u8>>,
+    pub jobs: Vec<Job>,
+}
+
+/// Where a job led. The savestate is empty unless the class is `Live`.
+pub struct Played {
+    pub class: Class,
+    pub score: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// A console to play on. It is loaded anew for each job.
+pub struct Player {
+    snes: Snes,
+    out: Output,
+    /// Nothing. Two players side by side would otherwise write to one line of the processor's cache in
+    /// every cycle, which makes both twice as slow.
+    gap: [u64; 32],
+}
+
+impl Player {
+    pub fn new(snes: Snes) -> Player {
+        Player { snes, out: Output::new(false), gap: [0; 32] }
+    }
+
+    /// Job `k` of the batch. None if it cannot be played, which means that something is broken.
+    pub fn play(&mut self, batch: &Batch, k: usize, query: &Query, scores: &[Place]) -> Option<Played> {
+        if k >= batch.jobs.len() {
+            return None;
+        }
+        let job = batch.jobs[k];
+        if job.state >= batch.states.len() {
+            return None;
+        }
+        let input = Input { pads: [job.pad, 0], reset: false };
+        if !snes::state::load(&mut self.snes, &batch.states[job.state]) || !frame(&mut self.snes, &input, &mut self.out)
+        {
+            return None;
+        }
+        let class = classify(&self.snes.wram, &query.goals, &query.avoids);
+        let bytes = if class == Class::Live { snes::state::save(&self.snes) } else { Vec::new() };
+        Some(Played { class, score: score(&self.snes.wram, scores), bytes })
+    }
+}
+
+/// How far a layer has been handed in: every move from the parents before `parent`, and those
+/// before `mv` from that one.
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub parent: usize,
+    pub mv: usize,
+}
+
+impl Cursor {
+    pub fn next(self, moves: usize) -> Cursor {
+        let mv = self.mv.saturating_add(1);
+        if mv < moves {
+            Cursor { parent: self.parent, mv }
+        } else {
+            Cursor { parent: self.parent.saturating_add(1), mv: 0 }
+        }
+    }
+}
+
+/// At most `most` jobs from the cursor on. `parents` are numbers in the store.
+pub fn batch(store: &Store, parents: &[usize], from: Cursor, moves: &[u16], most: usize) -> Batch {
+    let mut made = Batch { states: Vec::new(), jobs: Vec::new() };
+    let mut at = from;
+    let mut last = parents.len();
+    for _ in 0..most {
+        if at.parent >= parents.len() || at.mv >= moves.len() {
+            return made;
+        }
+        if at.parent != last {
+            last = at.parent;
+            made.states.push(store.get(parents[at.parent]));
+        }
+        made.jobs.push(Job { state: made.states.len().saturating_sub(1), pad: moves[at.mv] });
+        at = at.next(moves.len());
+    }
+    made
+}

@@ -2,12 +2,12 @@
 #![dialect(Rust)]
 
 use crate::check;
-use crate::frame::frame;
+use crate::play::{self, Batch, Cursor, Played};
 use crate::rules::{Class, classify};
 use crate::store::{Kept, Store};
 use crate::tree::SearchTree;
 use crate::{End, Query, Row, Verdict};
-use snes::{Input, Output, Snes};
+use snes::Snes;
 
 /// What one layer came to, for the host to print.
 #[derive(Clone, Copy)]
@@ -22,17 +22,22 @@ pub struct Layer {
     pub avoided: usize,
 }
 
+impl Layer {
+    pub fn new(depth: u64) -> Layer {
+        Layer { depth, states: 0, frames: 0, known: 0, avoided: 0 }
+    }
+}
+
 pub struct Search {
-    /// The console that every frame is played on. It is loaded anew each time.
-    snes: Snes,
-    out: Output,
     pub query: Query,
     /// State n of the store, row n of the record and node n of the tree are the same state.
     store: Store,
     rows: Vec<Row>,
     tree: SearchTree,
-    /// The states of the last layer are those from here to the end.
-    first: usize,
+    /// The states of the layer before, whose moves are being tried, and how far that has come.
+    parents: Vec<usize>,
+    cursor: Cursor,
+    sum: Layer,
     depth: u64,
     /// What the search believes. Only `check::certify` can make it an answer.
     claim: Option<Verdict>,
@@ -51,10 +56,10 @@ fn spell(moves: &[u16], path: &[u16]) -> Vec<u16> {
 
 impl Search {
     /// Starts from the console as it is now, which should be at the end of a frame.
-    pub fn new(snes: Snes, query: Query) -> Search {
+    pub fn new(snes: &Snes, query: Query) -> Search {
         let root = classify(&snes.wram, &query.goals, &query.avoids);
         let mut store = Store::new();
-        let kept = store.put(&snes::state::save(&snes));
+        let kept = store.put(&snes::state::save(snes));
         let claim = match (root, kept) {
             (Class::Live, Kept::New(0)) => {
                 // Moves are numbered in 16 bits.
@@ -64,14 +69,14 @@ impl Search {
             _ => Some(Verdict::Never),
         };
         Search {
-            snes,
-            out: Output::new(false),
             query,
             store,
             rows: vec![Row { depth: 0, edges: Vec::new() }],
             tree: SearchTree::new(),
-            first: 0,
-            depth: 0,
+            parents: vec![0],
+            cursor: Cursor { parent: 0, mv: 0 },
+            sum: Layer::new(1),
+            depth: 1,
             claim,
             root,
         }
@@ -79,7 +84,7 @@ impl Search {
 
     /// Whether there is another layer to search.
     pub fn going(&self) -> bool {
-        self.claim.is_none() && self.depth < self.query.depth
+        self.claim.is_none() && self.depth <= self.query.depth
     }
 
     pub fn states(&self) -> usize {
@@ -96,69 +101,80 @@ impl Search {
         self.root
     }
 
-    /// Searches the next layer.
-    pub fn layer(&mut self) -> Layer {
-        let from = self.first;
-        let to = self.rows.len();
-        self.first = to;
-        self.depth = self.depth.saturating_add(1);
-        let mut sum = Layer { depth: self.depth, states: 0, frames: 0, known: 0, avoided: 0 };
-        for id in from..to {
+    /// The next frames to play, at most `most`, all of the same depth.
+    pub fn batch(&self, most: usize) -> Batch {
+        play::batch(&self.store, &self.parents, self.cursor, &self.query.moves, most)
+    }
+
+    /// Takes what the batch's jobs came to, in their order. Gives the layer's sums if that was the
+    /// last of the layer.
+    pub fn take(&mut self, played: Vec<Option<Played>>) -> Option<Layer> {
+        for i in 0..played.len() {
             if self.claim.is_none() {
-                self.expand(id, &mut sum);
+                self.note(&played[i]);
             }
         }
-        sum.states = self.rows.len().saturating_sub(to);
-        if self.claim.is_none() && sum.states == 0 {
-            self.claim = Some(Verdict::Never);
-        }
-        sum
-    }
-
-    /// Tries every move from one state.
-    fn expand(&mut self, id: usize, sum: &mut Layer) {
-        let bytes = self.store.get(id);
-        for j in 0..self.query.moves.len() {
-            if self.claim.is_some() {
-                return;
-            }
-            let Some(end) = self.step(&bytes, id, j, sum) else {
-                return;
-            };
-            if id < self.rows.len() {
-                self.rows[id].edges.push(end);
-            }
-            if let End::Hit = end {
-                let last = self.tree.push(id, j as u16);
-                self.claim = Some(Verdict::Found(self.tree.path(last)));
-            }
-        }
-    }
-
-    /// Plays one frame from the state that `bytes` holds. None if the search has to stop.
-    fn step(&mut self, bytes: &[u8], id: usize, j: usize, sum: &mut Layer) -> Option<End> {
-        let pad = if j < self.query.moves.len() { self.query.moves[j] } else { 0 };
-        let input = Input { pads: [pad, 0], reset: false };
-        if !snes::state::load(&mut self.snes, bytes) || !frame(&mut self.snes, &input, &mut self.out) {
-            self.claim = Some(Verdict::Broken);
+        let over = self.cursor.parent >= self.parents.len() || self.query.moves.is_empty();
+        if self.claim.is_none() && !over {
             return None;
         }
-        sum.frames = sum.frames.saturating_add(1);
-        match classify(&self.snes.wram, &self.query.goals, &self.query.avoids) {
+        // The states found in this layer are the last ones in the record.
+        let count = self.rows.len();
+        let mut found: Vec<usize> = Vec::new();
+        for id in count.saturating_sub(self.sum.states)..count {
+            found.push(id);
+        }
+        if self.claim.is_none() && found.is_empty() {
+            self.claim = Some(Verdict::Never);
+        }
+        self.parents = found;
+        self.cursor = Cursor { parent: 0, mv: 0 };
+        let sum = self.sum;
+        if self.claim.is_none() {
+            self.depth = self.depth.saturating_add(1);
+        }
+        self.sum = Layer::new(self.depth);
+        Some(sum)
+    }
+
+    /// Writes into the record where the job at the cursor led, and moves the cursor.
+    fn note(&mut self, played: &Option<Played>) {
+        if self.cursor.parent >= self.parents.len() {
+            return;
+        }
+        let id = self.parents[self.cursor.parent];
+        let j = self.cursor.mv;
+        self.cursor = self.cursor.next(self.query.moves.len());
+        let Some(played) = played else {
+            self.claim = Some(Verdict::Broken);
+            return;
+        };
+        self.sum.frames = self.sum.frames.saturating_add(1);
+        let end = match played.class {
             Class::Avoid => {
-                sum.avoided = sum.avoided.saturating_add(1);
+                self.sum.avoided = self.sum.avoided.saturating_add(1);
                 Some(End::Cut)
             }
             Class::Win => Some(End::Hit),
-            Class::Live => self.keep(id, j, sum),
+            Class::Live => self.keep(id, j, &played.bytes),
+        };
+        let Some(end) = end else {
+            return;
+        };
+        if id < self.rows.len() {
+            self.rows[id].edges.push(end);
+        }
+        if let End::Hit = end {
+            let last = self.tree.push(id, j as u16);
+            self.claim = Some(Verdict::Found(self.tree.path(last)));
         }
     }
 
     /// Names the state that a frame led to.
-    fn keep(&mut self, parent: usize, j: usize, sum: &mut Layer) -> Option<End> {
-        match self.store.put(&snes::state::save(&self.snes)) {
+    fn keep(&mut self, parent: usize, j: usize, bytes: &[u8]) -> Option<End> {
+        match self.store.put(bytes) {
             Kept::Old(id) => {
-                sum.known = sum.known.saturating_add(1);
+                self.sum.known = self.sum.known.saturating_add(1);
                 Some(End::Next(id))
             }
             Kept::New(id) => {
@@ -171,6 +187,7 @@ impl Search {
                     return None;
                 }
                 self.rows.push(Row { depth: self.depth, edges: Vec::new() });
+                self.sum.states = self.sum.states.saturating_add(1);
                 Some(End::Next(id))
             }
             Kept::Failed => {

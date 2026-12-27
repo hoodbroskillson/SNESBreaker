@@ -290,7 +290,7 @@ impl Snes {
     fn cpu_cycle(&mut self, out: &mut Output) {
         self.step_math();
         let pins = self.cpu.pins();
-        let length = self.next_length();
+        let length = if pins.valid { self.length(pins.addr) } else { 6 };
         let mut data = pins.data;
         if !pins.valid {
             self.advance(length, out);

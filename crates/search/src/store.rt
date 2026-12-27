@@ -21,6 +21,9 @@ pub struct Store {
     tops: SeenTable,
     /// How long each string is.
     sizes: Vec<usize>,
+    /// The names of the pages of the string that was put last. The next one is mostly the same,
+    /// and to compare a page is faster than to look for it.
+    last: Vec<u8>,
 }
 
 /// What `put` found.
@@ -38,9 +41,19 @@ fn at_most(a: usize, b: usize) -> usize
     if a < b { a } else { b }
 }
 
+/// The nth name, or one that stands for nothing.
+fn name_at(names: &[u8], n: usize) -> usize {
+    let at = n.saturating_mul(NAME);
+    if at < names.len() && names.len() - at >= NAME {
+        u32::from_le_bytes([names[at], names[at + 1], names[at + 2], names[at + 3]]) as usize
+    } else {
+        usize::MAX
+    }
+}
+
 impl Store {
     pub fn new() -> Store {
-        Store { pages: SeenTable::new(), tops: SeenTable::new(), sizes: Vec::new() }
+        Store { pages: SeenTable::new(), tops: SeenTable::new(), sizes: Vec::new(), last: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -52,13 +65,20 @@ impl Store {
         self.pages.weight().saturating_add(self.tops.weight())
     }
 
-    /// Names every page of `data`. None if the names have run out.
-    fn name(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+    /// Names every page of `data`. None if the names have run out. `near` are the names of a string
+    /// that may be alike.
+    fn name(&mut self, data: &[u8], near: &[u8]) -> Option<Vec<u8>> {
         let mut names: Vec<u8> = Vec::with_capacity(data.len() / PAGE * NAME + NAME);
         for i in 0..data.len().div_ceil(PAGE) {
             let from = at_most(i.saturating_mul(PAGE), data.len());
             let to = at_most(from.saturating_add(PAGE), data.len());
-            let (_, name) = self.pages.intern(&data[from..to]);
+            let page = &data[from..to];
+            let before = name_at(near, i);
+            if before < self.pages.len() && bytes_eq(self.pages.bytes(before), page) {
+                names.extend_from_slice(&(before as u32).to_le_bytes());
+                continue;
+            }
+            let (_, name) = self.pages.intern(page);
             if name > 0xFFFF_FFFF {
                 return None;
             }
@@ -68,13 +88,15 @@ impl Store {
     }
 
     pub fn put(&mut self, data: &[u8]) -> Kept {
-        let mut names: Vec<u8> = match self.name(data) {
+        let last = std::mem::replace(&mut self.last, Vec::new());
+        let mut names: Vec<u8> = match self.name(data, &last) {
             Some(n) => n,
             None => return Kept::Failed,
         };
+        self.last = names.clone();
         for _ in 0..LEVELS {
             if names.len() > PAGE {
-                names = match self.name(&names) {
+                names = match self.name(&names, &[]) {
                     Some(n) => n,
                     None => return Kept::Failed,
                 };
@@ -97,11 +119,7 @@ impl Store {
     fn spell(&self, names: &[u8], room: usize) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::with_capacity(room);
         for i in 0..names.len() / NAME {
-            let at = i.saturating_mul(NAME);
-            if at < names.len() && names.len() - at >= NAME {
-                let name = u32::from_le_bytes([names[at], names[at + 1], names[at + 2], names[at + 3]]);
-                out.extend_from_slice(self.pages.bytes(name as usize));
-            }
+            out.extend_from_slice(self.pages.bytes(name_at(names, i)));
         }
         out
     }
