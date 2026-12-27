@@ -19,7 +19,24 @@ import tempfile
 
 from PIL import Image
 
-MOMENTS = [10, 30, 60, 61, 200, 400, 2000]
+MOMENTS = [10, 30, 60, 61, 200, 400]
+# Programs whose picture was taken at another moment, or after buttons were held from frame 30 on.
+AT = {
+    "WaveHDMA": [186], "StarWars": [263], "MosaicMode3": [152], "WindowMultiHDMA": [300],
+    "InterlaceScroll": [44, 45], "SPC700ADC": [2000], "SPC700AND": [2000], "SPC700DEC": [2000],
+    "SPC700EOR": [2000], "SPC700INC": [2000], "SPC700ORA": [2000], "SPC700SBC": [2000],
+}
+HELD = {"MosaicMode3": 0x0010, "MosaicMode5": 0x0010, "WindowMultiHDMA": 0x0500,
+        "InterlaceScroll": 0x0400}
+# Differences that were looked into and stand. They are still counted as differences.
+KNOWN = {
+    "CPUMSC": "the picture was taken after pressing RESET, as its last test asks",
+    "InterlaceFont": "the picture's text is eight lines lower; perhaps another version of the program",
+    "RedSpace9BitHDMA": "brightness is rounded differently as the PNG is made",
+    "MosaicMode5": "the picture has mosaic blocks half as wide in hi-res; not settled which is right",
+    "InterlaceMoogle": "same outlines, some colours differ; not explained yet",
+    "RotZoom": "probably taken after button presses that are not recorded",
+}
 
 
 def pairs(root):
@@ -66,12 +83,18 @@ def check(binary, rom, picture):
     best = ((2.0, 2.0), 0)
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "out")
-        shots = [word for n in MOMENTS for word in ("--shot", str(n))]
-        run = subprocess.run([binary, "run", rom, "--frames", str(MOMENTS[-1]), "--png", out] + shots,
+        name = os.path.basename(rom)[:-4]
+        moments = AT.get(name, MOMENTS)
+        held = os.path.join(folder, "held")
+        with open(held, "w") as movie:
+            movie.write("snesbreaker movie 1\n" + "0000 0000\n" * 30
+                        + f"{HELD.get(name, 0):04X} 0000\n" * 400)
+        shots = ["--movie", held] + [word for n in moments for word in ("--shot", str(n))]
+        run = subprocess.run([binary, "run", rom, "--frames", str(moments[-1]), "--png", out] + shots,
                              capture_output=True, text=True, timeout=300)
         if run.returncode != 0:
             return f"ERROR {run.stderr.strip()}", (2.0, 2.0)
-        for frames in MOMENTS:
+        for frames in moments:
             shot = Image.open(f"{out}.{frames}.png").convert("RGB")
             best = min(best, (difference(shot, theirs), frames))
             if best[0][1] == 0:
@@ -88,7 +111,8 @@ def main():
         for (rom, _), (text, share) in zip(work, results):
             exact += share[1] == 0
             renamed += share[0] == 0 and share[1] != 0
-            print(f"{text}  {os.path.relpath(rom, root)}", flush=True)
+            why = KNOWN.get(os.path.basename(rom)[:-4], "") if share[0] else ""
+            print(f"{text}  {os.path.relpath(rom, root)}  {why}", flush=True)
     print(f"{exact} of {len(work)} screens are the same in every pixel, and "
           f"{renamed} more but for the reference's colours")
     return 0 if exact + renamed == len(work) else 1

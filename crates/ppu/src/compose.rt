@@ -37,7 +37,8 @@ fn rank_row(ppu: &Ppu) -> usize {
 }
 
 /// The front of one screen at a pixel.
-struct Front {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Front {
     layer: usize,
     colour: u16,
     /// Sprites of palettes 0-3 take no part in colour math.
@@ -75,6 +76,9 @@ fn windowed(ppu: &Ppu, layer: usize, x: u16) -> bool {
     };
     inside(ppu, x, half, logic)
 }
+
+/// Before the first pixel of a picture.
+pub const NOTHING: Front = Front { layer: BACKDROP, colour: 0, exempt: true };
 
 fn backdrop(ppu: &Ppu) -> Front {
     Front { layer: BACKDROP, colour: ppu.cgram[0], exempt: false }
@@ -150,19 +154,17 @@ fn channel(one: u16, two: u16, shift: u32, subtract: bool, half: bool) -> u16 {
     level << shift
 }
 
-/// Colour math between the main screen's front and the sub screen's, or the fixed colour.
-fn blend(ppu: &Ppu, main: &Front, sub: &Front, x: u16) -> u16 {
+/// Colour math: `shown` with `other`, by the rules for a pixel whose main screen's front is `main`.
+/// `empty` says that the sub screen had only its backdrop there.
+fn blend(ppu: &Ppu, main: &Front, shown: u16, other: u16, empty: bool, x: u16) -> u16 {
     let select = ppu.regs[0x30];
     let math = ppu.regs[0x31];
     let black = region(ppu, select >> 6, x);
-    let colour = if black { 0 } else { main.colour };
+    let colour = if black { 0 } else { shown };
     let wanted = (math & (1u8 << ((main.layer & 7) as u32))) != 0;
     if !wanted || main.exempt || region(ppu, select >> 4, x) {
         return colour;
     }
-    let from_sub = (select & 2) != 0;
-    let empty = from_sub && sub.layer == BACKDROP;
-    let other = if from_sub && !empty { sub.colour } else { ppu.fixed };
     let half = (math & 0x40) != 0 && !black && !empty;
     let subtract = (math & 0x80) != 0;
     channel(colour, other, 0, subtract, half)
@@ -170,7 +172,8 @@ fn blend(ppu: &Ppu, main: &Front, sub: &Front, x: u16) -> u16 {
         | channel(colour, other, 10, subtract, half)
 }
 
-/// Draws one pixel, which is two dots of the output.
+/// Draws one pixel, which is two dots of the output. Where the two differ, the left one is the sub
+/// screen's, and its colour math still uses the main screen's pixel before.
 pub fn pixel(ppu: &Ppu, video: &mut Video, x: u16) {
     let row = (ppu.line.wrapping_sub(1) as usize) * 512 + (x as usize) * 2;
     if ppu.forced_blank() {
@@ -182,12 +185,24 @@ pub fn pixel(ppu: &Ppu, video: &mut Video, x: u16) {
     let mode = ppu.regs[5] & 7;
     let fine = mode == 5 || mode == 6;
     let split = fine || (ppu.regs[0x33] & 8) != 0;
+    let from_sub = (ppu.regs[0x30] & 2) != 0;
     let main = front(ppu, sprites, x, 0, true);
-    let needs_sub = split || (ppu.regs[0x30] & 2) != 0;
-    let sub = if needs_sub { front(ppu, sprites, x, 1, false) } else { backdrop(ppu) };
+    let sub = if split || from_sub { front(ppu, sprites, x, 1, false) } else { backdrop(ppu) };
+    let empty = from_sub && sub.layer == BACKDROP;
     let light = ((ppu.regs[0] & 15) as u32) << 15;
-    let shown = (blend(ppu, &main, &sub, x) as u32) | light;
+    let other = if from_sub && !empty { sub.colour } else { ppu.fixed };
+    let shown = (blend(ppu, &main, main.colour, other, empty, x) as u32) | light;
     video.put(row + 1, shown);
-    let left = if split { (blend(ppu, &sub, &main, x) as u32) | light } else { shown };
+    let mut left = shown;
+    if split {
+        // The first dot has no pixel before it and takes its own: UNPINNED, after test pictures.
+        let before = if x > 0 { video.before } else { main };
+        let place = if x > 0 { x - 1 } else { 0 };
+        let bare = if x > 0 { video.empty } else { empty };
+        let under = if from_sub { before.colour } else { ppu.fixed };
+        left = (blend(ppu, &before, sub.colour, under, bare, place) as u32) | light;
+    }
     video.put(row, left);
+    video.before = main;
+    video.empty = empty;
 }

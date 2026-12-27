@@ -91,7 +91,9 @@ pub fn dot(ppu: &Ppu, layer: usize, x: u16, right: bool) -> Dot {
     let mut column = px.wrapping_add(scroll.0);
     let mut row = line.wrapping_add(scroll.1);
     if fine {
-        column = (column << 1) | (if right { 1 } else { 0 });
+        // The mosaic makes one dot of the two: UNPINNED, after test pictures.
+        let coarse = (ppu.regs[6] & (1u8 << ((layer & 3) as u32))) != 0;
+        column = (column << 1) | (if right && !coarse { 1 } else { 0 });
         if ppu.interlaced() {
             row = (line << 1).wrapping_add(if ppu.field { 1 } else { 0 }).wrapping_add(scroll.1);
         }

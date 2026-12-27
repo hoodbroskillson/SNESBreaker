@@ -97,12 +97,15 @@ pub struct Video {
     sprites: [u16; 256],
     /// How far the current line has been drawn.
     done: u16,
+    /// The main screen at the pixel before, and whether the sub screen was empty there.
+    before: compose::Front,
+    empty: bool,
 }
 
 impl Video {
     pub fn new(on: bool) -> Video {
         let size = if on { 512 * 240 } else { 0 };
-        Video { on, pixels: vec![0; size], sprites: [0; 256], done: 0 }
+        Video { on, pixels: vec![0; size], sprites: [0; 256], done: 0, before: compose::NOTHING, empty: false }
     }
 
     fn put(&mut self, at: usize, value: u32) {
