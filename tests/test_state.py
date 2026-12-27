@@ -48,6 +48,8 @@ LEFT_OUT = {
 NOT_STATE = {
     "Bytes", "Reader",  # crates/codec: memories save themselves whole
     "PowerOn", "Input", "Output", "Moment", "Header", "Pins", "Lines", "Sample", "Setup", "Video", "Front", "Dot", "Sprite",
+    "Run",  # a cache inside Video, which holds the picture and is output
+    "Sizes",  # worked out from the registers while a line is drawn
 }
 
 

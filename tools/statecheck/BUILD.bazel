@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "statecheck",
+    deps = [
+        "//crates/cart",
+        "//crates/snes",
+        "@rattle//library/std",
+    ],
+    o3 = True,
+    whole_program = True,
+)

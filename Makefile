@@ -1,5 +1,5 @@
 # `make dev` compiles without proofs, in seconds: use it to iterate, never as evidence.
-# `make prove` checks the proofs of every crate marked #![total].
+# `bazel build //:snesbreaker` checks every proof; tools/trial.py checks one crate quickly.
 RATTLE ?= ../rattle/rattle
 OUT ?= build
 COMPILER = $(RATTLE)/build/rattle
