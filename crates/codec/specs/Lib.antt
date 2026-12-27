@@ -40,6 +40,11 @@ encode_u64 v = little_endian 8 v
 abbrev pub encode_i16 : ℤ → List ℕ
 encode_i16 v = little_endian 2 (unsigned 16 v)
 
+-- One after another, whatever each item's bytes are.
+abbrev pub encode_all : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+encode_all _ [] = []
+encode_all each (item ∷ items) = each item ++ encode_all each items
+
 -- ---- Sources ----
 
 pub record Source : Type 0 where
@@ -117,3 +122,11 @@ decode_bytes old s =
   cond (leb (length old) (length s.rest))
     (take (length old) s.rest, record { bad = s.bad; rest = drop (length old) s.rest })
     (old, record { bad = true; rest = [] })
+
+-- `count` items, one after another.
+unfoldable pub decode_all : {A : Type 0} → (Source → A × Source) → ℕ → Source → List A × Source
+decode_all _ zero s = ([], s)
+decode_all each (suc count) s =
+  and_then (each s) λ item s.
+  and_then (decode_all each count s) λ items s.
+  (item ∷ items, s)

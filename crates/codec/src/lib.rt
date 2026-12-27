@@ -49,6 +49,22 @@ pub fn put_bytes(out: &mut Vec<u8>, v: &[u8])
     out.extend_from_slice(v);
 }
 
+pub fn put_u16s(out: &mut Vec<u8>, items: &[u16])
+    ensures bytes { out.new ≡ out.old ++ specs.encode_all specs.encode_u16 items.now }
+{
+    for &v in items {
+        put_u16(out, v);
+    }
+}
+
+pub fn put_i16s(out: &mut Vec<u8>, items: &[i16])
+    ensures bytes { out.new ≡ out.old ++ specs.encode_all specs.encode_i16 items.now }
+{
+    for &v in items {
+        put_i16(out, v);
+    }
+}
+
 /// Every reading below `ensures reads` that it computes the decoder of specs/Lib.antt, which is
 /// what the theorems of proofs/Codec.antt speak about.
 pub struct Reader<'a> {
@@ -175,6 +191,28 @@ impl<'a> Reader<'a> {
         } else {
             self.bad = true;
             self.rest = &[];
+        }
+    }
+
+    pub fn u16s(&mut self, out: &mut [u16])
+        ensures reads {
+            (out.new, specs.view self.new)
+                ≡ specs.decode_all specs.decode_u16 (length out.old) (specs.view self.old)
+        }
+    {
+        for i in 0..out.len() {
+            out[i] = self.u16();
+        }
+    }
+
+    pub fn i16s(&mut self, out: &mut [i16])
+        ensures reads {
+            (out.new, specs.view self.new)
+                ≡ specs.decode_all specs.decode_i16 (length out.old) (specs.view self.old)
+        }
+    {
+        for i in 0..out.len() {
+            out[i] = self.i16();
         }
     }
 

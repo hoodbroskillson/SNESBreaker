@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.codec.crate.given use
+    impl-Reader-a-i16s-given, impl-Reader-a-u16s-given, put_i16s-given, put_u16s-given
+from Rattle.codec.specs use decode_all, decode_i16, decode_u16, encode_all, encode_i16, encode_u16, view
+from RattleGenerated.Prelude use length, take, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌
+
+-- What was written and what is still to be written are always the whole.
+abbrev pub put_u16s {𝓁} : put_u16s-given {𝓁, _}
+put_u16s = record {
+  loop-v = λ now.
+    now.out.old ++ encode_all encode_u16 now.v-iterator
+      ≡ now.args.out.old ++ encode_all encode_u16 now.args.items.now;
+}
+
+abbrev pub put_i16s {𝓁} : put_i16s-given {𝓁, _}
+put_i16s = record {
+  loop-v = λ now.
+    now.out.old ++ encode_all encode_i16 now.v-iterator
+      ≡ now.args.out.old ++ encode_all encode_i16 now.args.items.now;
+}
+
+-- What was read and what the rest will read as are always the whole.
+abbrev pub impl-Reader-a-u16s {𝓁} : impl-Reader-a-u16s-given {𝓁, _}
+impl-Reader-a-u16s = record {
+  loop-i = λ now.
+    let left = decode_all decode_u16 (length now.args.out.old - now.i) (view now.self.old) in
+    decode_all decode_u16 (length now.args.out.old) (view now.args.self.old)
+      ≡ (take now.i now.out.old ++ left.0, left.1);
+}
+
+abbrev pub impl-Reader-a-i16s {𝓁} : impl-Reader-a-i16s-given {𝓁, _}
+impl-Reader-a-i16s = record {
+  loop-i = λ now.
+    let left = decode_all decode_i16 (length now.args.out.old - now.i) (view now.self.old) in
+    decode_all decode_i16 (length now.args.out.old) (view now.args.self.old)
+      ≡ (take now.i now.out.old ++ left.0, left.1);
+}

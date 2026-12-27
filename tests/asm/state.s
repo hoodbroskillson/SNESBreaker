@@ -25,7 +25,9 @@ reset:
         lda #$8F
         sta $2100
         lda #$01
-        sta $420D               ; fast ROM
+        sta $420D               ; fast ROM, which only the banks from $80 on have
+        jml high + $800000
+high:
 
 ; The sound program goes to $0200 by the boot ROM's own protocol.
         ldx #$BBAA

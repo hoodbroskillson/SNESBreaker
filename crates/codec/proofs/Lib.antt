@@ -1,9 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
 
 from Rattle.codec.crate.needs use
+    impl-Reader-a-i16s-loop-i-preserved-goal,
+    impl-Reader-a-i16s-returns-clause-reads-goal,
+    impl-Reader-a-u16s-loop-i-preserved-goal,
+    impl-Reader-a-u16s-returns-clause-reads-goal,
     impl-Reader-a-u8-returns-clause-reads-goal,
     impl-Reader-a-u16-returns-clause-reads-goal,
     impl-Reader-a-i16-returns-clause-reads-goal,
@@ -14,9 +20,17 @@ from Rattle.codec.crate.needs use
     impl-Reader-a-below_u16-returns-clause-reads-goal,
     impl-Reader-a-below_u32-returns-clause-reads-goal,
     impl-Reader-a-bytes-returns-clause-reads-goal
+from Prim.Native.Nat use suc, ◌%◌, ◌+◌, ◌-◌
+from RattleLanguage.Target use address_space
+from native.List use length, take, take_of_length-le
+from std.Path use sym, ◌∙◌, ◌≡◌
+from Rattle.codec.specs.Lemmas.RoundTrip use decode_all-step
 from Rattle.codec.specs use
-    and_then, bounded, decode_below, decode_below_u16, decode_below_u32, decode_bool, decode_bytes,
+    view, decode_all, and_then, bounded, decode_below, decode_below_u16, decode_below_u32, decode_bool, decode_bytes,
     decode_i16, decode_u16, decode_u32, decode_u64, decode_u8
+
+-- With these the loops that write a list go through by themselves.
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
 -- Each reader computes its decoder. The decoders are shut, so that a proof about a whole chip
 -- does not compute with them; here, one at a time, they are opened.
@@ -60,3 +74,47 @@ impl-Reader-a-below_u32-returns-clause-reads known = grind default_tactic
 pub impl-Reader-a-bytes-returns-clause-reads {𝓁} : impl-Reader-a-bytes-returns-clause-reads-goal {𝓁}
 unfolding decode_bytes
 impl-Reader-a-bytes-returns-clause-reads known = grind default_tactic
+
+-- The loops that read a list.
+
+pub impl-Reader-a-u16s-loop-i-preserved {𝓁} : impl-Reader-a-u16s-loop-i-preserved-goal {𝓁}
+impl-Reader-a-u16s-loop-i-preserved known =
+  let r = known.loop-i in
+  let size = length known.args.out.old in
+  let turn = decode_all-step decode_u16 r.out r.i (size - suc r.i)
+        (view r.self) (view known.borrow-u16.new) known.u16-out.result
+        (omega known) (sym known.u16-out.ensures.reads) in
+  let more : size - r.i ≡ suc (size - suc r.i) = omega known in
+  let next : (r.i + 1) % address_space known.target ≡ suc r.i = grind known in
+  rw (next) (r.invariant ∙ rw (more) turn)
+
+pub impl-Reader-a-u16s-returns-clause-reads {𝓁} : impl-Reader-a-u16s-returns-clause-reads-goal {𝓁}
+unfolding decode_all
+impl-Reader-a-u16s-returns-clause-reads known =
+  let r = known.loop-i in
+  let size = length known.args.out.old in
+  let at_end : r.i ≡ size = omega known in
+  let none : size - r.i ≡ 0 = omega at_end in
+  let all : take r.i r.out ≡ r.out = take_of_length-le r.out (omega (at_end, r.out-keeps_length)) in
+  grind (r.invariant, none, all, append-nil)
+
+pub impl-Reader-a-i16s-loop-i-preserved {𝓁} : impl-Reader-a-i16s-loop-i-preserved-goal {𝓁}
+impl-Reader-a-i16s-loop-i-preserved known =
+  let r = known.loop-i in
+  let size = length known.args.out.old in
+  let turn = decode_all-step decode_i16 r.out r.i (size - suc r.i)
+        (view r.self) (view known.borrow-i16.new) known.i16-out.result
+        (omega known) (sym known.i16-out.ensures.reads) in
+  let more : size - r.i ≡ suc (size - suc r.i) = omega known in
+  let next : (r.i + 1) % address_space known.target ≡ suc r.i = grind known in
+  rw (next) (r.invariant ∙ rw (more) turn)
+
+pub impl-Reader-a-i16s-returns-clause-reads {𝓁} : impl-Reader-a-i16s-returns-clause-reads-goal {𝓁}
+unfolding decode_all
+impl-Reader-a-i16s-returns-clause-reads known =
+  let r = known.loop-i in
+  let size = length known.args.out.old in
+  let at_end : r.i ≡ size = omega known in
+  let none : size - r.i ≡ 0 = omega at_end in
+  let all : take r.i r.out ≡ r.out = take_of_length-le r.out (omega (at_end, r.out-keeps_length)) in
+  grind (r.invariant, none, all, append-nil)

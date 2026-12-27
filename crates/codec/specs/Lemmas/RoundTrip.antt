@@ -7,13 +7,15 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.codec.specs use
     Source, and_then, bounded, decode_below, decode_below_u16, decode_below_u32, decode_bool,
-    decode_bytes, decode_u16, decode_u32, decode_u64, decode_u8, encode_bool, encode_u16, encode_u32,
+    decode_all, decode_bytes, decode_u16, decode_u32, decode_u64, decode_i16, decode_u8, encode_all, encode_bool, encode_i16, encode_u16, encode_u32,
     encode_u64, encode_u8
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Numbers.Int use signed, unsigned
+from RattleIntegers.Integer use neg_ℤ, negsuc, pos, ℤ, ◌≤ℤ◌
 from native.Bool use leb, ltb
-from native.List use drop, drop_left, length, take, take-append_of_le, take-length, length-append
+from native.List use drop, drop_left, length, set, take, take-append_of_le, take-length, length-append
 from std.Bool use Bool, false, true
-from std.List use List, ◌++◌, ◌∷◌, []
+from std.List use List, append_assoc, ◌++◌, ◌∷◌, []
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- A source from which nothing wrong was read yet, with these bytes left.
@@ -116,3 +118,54 @@ pub bind-below_u32 : {B : Type 0} (limit : ℕ) (next : ℕ → Source → B) (v
   and_then (decode_below_u32 limit (good (encode_u32 v ++ rest))) next ≡ next v (good rest)
 bind-below_u32 limit next v rest h small =
   and_then-is _ v (good rest) next (below_u32-again limit v rest h small)
+
+-- ---- Lists ----
+
+pub take-suc-set : {A : Type 0} (items : List A) (i : ℕ) (v : A) → i < length items →
+  take (suc i) (set items i v) ≡ take i items ++ [ v ]
+take-suc-set [] i v h = absurd (omega h)
+take-suc-set (x ∷ xs) zero v h = refl
+take-suc-set (x ∷ xs) (suc i) v h = ap (λ l. x ∷ l) (take-suc-set xs i v (omega h))
+
+-- One turn of a loop that reads into a slice: the item goes from what is left to what was read.
+pub decode_all-step : {A : Type 0} (each : Source → A × Source) (items : List A) (i left : ℕ)
+  (s after : Source) (v : A) →
+  i < length items → each s ≡ (v, after) →
+  ◌≡◌ {A = List A × Source}
+    (take i items ++ (decode_all each (suc left) s).0, (decode_all each (suc left) s).1)
+    (take (suc i) (set items i v) ++ (decode_all each left after).0, (decode_all each left after).1)
+unfolding decode_all and_then
+decode_all-step each items i left s after v h is =
+  let t = take-suc-set items i v h in
+  grind (is, t, append_assoc)
+
+-- What holds of every item, by recursion over the list.
+abbrev pub Every : {A : Type 0} → (A → Type 0) → List A → Type 0
+Every _ [] = Unit {0}
+Every P (x ∷ xs) = P x × Every P xs
+
+pub all-again : {A : Type 0} (write : A → List ℕ) (each : Source → A × Source) (P : A → Type 0) →
+  ((v : A) (rest : List ℕ) → P v → each (good (write v ++ rest)) ≡ (v, good rest)) →
+  (items : List A) (rest : List ℕ) → Every P items →
+  decode_all each (length items) (good (encode_all write items ++ rest)) ≡ (items, good rest)
+unfolding decode_all and_then
+all-again write each P again [] rest _ = refl
+all-again write each P again (x ∷ xs) rest (one, more) =
+  let first = again x (encode_all write xs ++ rest) one in
+  let others = all-again write each P again xs rest more in
+  let shape : (write x ++ encode_all write xs) ++ rest ≡ write x ++ (encode_all write xs ++ rest) =
+    append_assoc (write x) (encode_all write xs) rest in
+  rw (shape, first, others) refl
+
+-- A 16-bit word as a signed number, and back.
+pub signed-unsigned : (v : ℤ) → (neg_ℤ (pos 32768)) ≤ℤ v × v ≤ℤ pos 32767 →
+  (unsigned 16 v < 2 ^ 16) × (signed 16 (unsigned 16 v) ≡ v)
+signed-unsigned (pos n) h = grind
+signed-unsigned (negsuc n) h = grind
+
+pub i16-again : (v : ℤ) (rest : List ℕ) → (neg_ℤ (pos 32768)) ≤ℤ v × v ≤ℤ pos 32767 →
+  decode_i16 (good (encode_i16 v ++ rest)) ≡ (v, good rest)
+unfolding decode_i16 and_then
+i16-again v rest h =
+  let both = signed-unsigned v h in
+  rw (u16-again (unsigned 16 v) rest both.0) (ap (λ n. (n, good rest)) both.1)
