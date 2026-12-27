@@ -82,8 +82,9 @@ pub struct Ppu {
 
     pub range_over: bool,
     pub time_over: bool,
-    /// The first line of the mosaic's blocks.
+    /// The first line of the mosaic's current row of blocks, and how many lines that row has.
     pub mosaic_line: u16,
+    pub mosaic_size: u8,
     pub pal: bool,
 }
 
@@ -95,6 +96,7 @@ pub struct Video {
     pub pixels: Vec<u32>,
     /// The sprites of the line being drawn: colour index, or 0, and priority and palette.
     sprites: [u16; 256],
+    runs: [background::Run; 4],
     /// How far the current line has been drawn.
     done: u16,
     /// The main screen at the pixel before, and whether the sub screen was empty there.
@@ -105,7 +107,15 @@ pub struct Video {
 impl Video {
     pub fn new(on: bool) -> Video {
         let size = if on { 512 * 240 } else { 0 };
-        Video { on, pixels: vec![0; size], sprites: [0; 256], done: 0, before: compose::NOTHING, empty: false }
+        Video {
+            on,
+            pixels: vec![0; size],
+            sprites: [0; 256],
+            runs: [background::NO_RUN; 4],
+            done: 0,
+            before: compose::NOTHING,
+            empty: false,
+        }
     }
 
     fn put(&mut self, at: usize, value: u32) {
@@ -163,6 +173,7 @@ impl Ppu {
             range_over: false,
             time_over: false,
             mosaic_line: 1,
+            mosaic_size: 1,
             pal,
         }
     }
@@ -186,9 +197,16 @@ impl Ppu {
         (self.regs[0x33] & 1) != 0
     }
 
-    /// True while the picture is drawn, when the program cannot reach VRAM.
+    /// True on the lines that show a picture. Line 0 shows none, but is busy all the same.
     pub fn drawing(&self) -> bool {
-        !self.forced_blank() && self.line >= 1 && self.line < self.blank_line()
+        self.busy() && self.line >= 1
+    }
+
+    /// True while the chip keeps VRAM for itself: outside vertical blank, which ends with line 0,
+    /// and unless the screen is blanked by force.
+    /// https://snes.nesdev.org/wiki/PPU_registers
+    pub fn busy(&self) -> bool {
+        !self.forced_blank() && self.line < self.blank_line()
     }
 
     pub fn word(&self, at: u16) -> u16 {
@@ -201,18 +219,29 @@ impl Ppu {
         self.line = line;
         self.field = field;
         self.dot = 0;
-        if line == 0 {
+        // Forced blank keeps the flags. https://problemkaputt.de/fullsnes.htm (213Eh)
+        if line == 0 && !self.forced_blank() {
             self.range_over = false;
             self.time_over = false;
-            self.mosaic_line = 1;
         }
+        self.step_mosaic();
         if line == self.blank_line() && !self.forced_blank() {
             self.oam_at = self.oam_reload << 1;
         }
-        if self.drawing() {
+        if self.drawing() && !(self.range_over && self.time_over) {
             let (range, time) = sprites::overflow(self, line);
             self.range_over = self.range_over || range;
             self.time_over = self.time_over || time;
+        }
+    }
+
+    /// The mosaic's rows of blocks follow each other from line 1 down. A new size waits until the
+    /// row that has begun is finished. https://problemkaputt.de/fullsnes.htm (2106h)
+    fn step_mosaic(&mut self) {
+        let next = self.mosaic_line.wrapping_add(self.mosaic_size as u16);
+        if self.line <= 1 || self.line >= next {
+            self.mosaic_line = self.line;
+            self.mosaic_size = (self.regs[6] >> 4) + 1;
         }
     }
 
@@ -234,6 +263,7 @@ impl Ppu {
         let first = video.done;
         let last = if end > 256 { 256 } else { end };
         if first < last {
+            video.runs = [background::NO_RUN; 4];
             for x in first..last {
                 compose::pixel(self, video, x);
             }

@@ -2,6 +2,7 @@
 #![dialect(Rust)]
 
 use crate::Ppu;
+use crate::sprites;
 
 fn paired(high: u8, low: u8) -> u16 {
     ((high as u16) << 8) | (low as u16)
@@ -11,8 +12,17 @@ impl Ppu {
     /// Writes `$2100 + at`, for `at` below $34.
     pub fn write(&mut self, at: u8, data: u8) {
         let index = (at & 0x3F) as usize;
-        if at == 0x06 && self.regs[index] != data {
+        // The first layer to get a mosaic starts a row of blocks at the current line (anomie's
+        // regs.txt, $2106). That a new size does not is fullsnes' rule, which contradicts it.
+        if at == 0x06 && (self.regs[6] & 15) == 0 && (data & 15) != 0 {
             self.mosaic_line = self.line;
+            self.mosaic_size = (data >> 4) + 1;
+        }
+        // The OAM address is loaded again as vertical blank begins, unless the screen is blanked by
+        // force. Then a write here on that line does it.
+        // https://problemkaputt.de/fullsnes.htm (2102h) ; anomie's regs.txt ($2100)
+        if at == 0x00 && self.forced_blank() && self.line == self.blank_line() {
+            self.oam_at = self.oam_reload << 1;
         }
         self.regs[index] = data;
         match at {
@@ -30,11 +40,11 @@ impl Ppu {
             0x0D | 0x0E | 0x0F | 0x10 | 0x11 | 0x12 | 0x13 | 0x14 => self.write_scroll(at, data),
             0x16 => {
                 self.vram_at = (self.vram_at & 0xFF00) | (data as u16);
-                self.vram_latch = self.word(self.vram_address());
+                self.fetch_vram();
             }
             0x17 => {
                 self.vram_at = (self.vram_at & 0x00FF) | ((data as u16) << 8);
-                self.vram_latch = self.word(self.vram_address());
+                self.fetch_vram();
             }
             0x18 | 0x19 => self.write_vram(at == 0x19, data),
             0x1A => self.matrix.select = data,
@@ -134,18 +144,23 @@ impl Ppu {
     }
 
     fn write_vram(&mut self, high: bool, data: u8) {
-        if !self.drawing() {
+        if !self.busy() {
             let byte = ((self.vram_address() & 0x7FFF) as usize) * 2;
             self.vram.set(if high { byte + 1 } else { byte }, data);
         }
         self.step_vram(high);
     }
 
+    /// While the chip is busy the latch gets something else: 0 here, UNPINNED.
+    fn fetch_vram(&mut self) {
+        self.vram_latch = if self.busy() { 0 } else { self.word(self.vram_address()) };
+    }
+
     /// Reads come from a latch that is filled before the address steps.
     fn read_vram(&mut self, high: bool) -> u8 {
         let value = if high { (self.vram_latch >> 8) as u8 } else { (self.vram_latch & 0xFF) as u8 };
         if high == ((self.regs[0x15] & 0x80) != 0) {
-            self.vram_latch = if self.drawing() { 0 } else { self.word(self.vram_address()) };
+            self.fetch_vram();
             self.step_vram(high);
         }
         value
@@ -226,10 +241,17 @@ impl Ppu {
             0x3A => self.read_vram(true),
             _ => {
                 let time = if self.time_over { 0x80 } else { 0 };
-                let range = if self.range_over { 0x40 } else { 0 };
+                let range = if self.range_over || self.crowded() { 0x40 } else { 0 };
                 time | range | (self.bus1 & 0x10) | 1
             }
         }
+    }
+
+    /// Whether more than 32 of the next line's sprites have been found by now: two dots are spent on
+    /// each sprite. https://problemkaputt.de/fullsnes.htm (213Eh)
+    fn crowded(&self) -> bool {
+        let next = self.line.wrapping_add(1);
+        self.busy() && next < self.blank_line() && sprites::crowded(self, next, self.dot >> 1)
     }
 
     fn read_second(&mut self, at: u8) -> u8 {

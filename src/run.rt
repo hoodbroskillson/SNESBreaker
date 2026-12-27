@@ -149,10 +149,13 @@ pub fn hash(data: &[u8]) -> u64 {
     h
 }
 
-/// Five bits to eight, dimmed by the brightness.
+/// Five bits to eight, dimmed by the brightness N to (N + 1) / 16.
+/// https://problemkaputt.de/fullsnes.htm (2100h). It calls 0 black, but a console still shows a
+/// little (undisbeliever's inidisp_brightness_0 test): how much is UNPINNED, after a test picture.
 fn level(value: u32, light: u32) -> u8 {
-    let v = value & 31;
-    (((v << 3) | (v >> 2)) * light / 15) as u8
+    let full = (value & 31) * 65535 / 31;
+    let quarters = if light == 0 { 1 } else { (light + 1) * 4 };
+    (full * quarters / 16384) as u8
 }
 
 pub fn colours(pixels: &[u32]) -> Vec<u8> {

@@ -1,7 +1,7 @@
 //! From layers to a colour: priorities, windows and colour math.
 #![dialect(Rust)]
 
-use crate::background::{self, CLEAR, Dot};
+use crate::background::{self, CLEAR, Dot, Run};
 use crate::mode7;
 use crate::{Ppu, Video};
 
@@ -12,7 +12,7 @@ const BACKDROP: usize = 5;
 /// sprites' four. Larger is nearer. Row 8 is mode 1 with background 3 brought to the front, and row
 /// 9 is mode 7 with its second background.
 /// https://snes.nesdev.org/wiki/Backgrounds
-const RANK: [u8; 160] = [
+const RANK: [u8; 256] = [
     8, 11, 7, 10, 2, 5, 1, 4, 3, 6, 9, 12, 0, 0, 0, 0,
     6, 9, 5, 8, 1, 3, 0, 0, 2, 4, 7, 10, 0, 0, 0, 0,
     3, 7, 1, 5, 0, 0, 0, 0, 2, 4, 6, 8, 0, 0, 0, 0,
@@ -23,6 +23,12 @@ const RANK: [u8; 160] = [
     2, 2, 0, 0, 0, 0, 0, 0, 1, 3, 4, 5, 0, 0, 0, 0,
     5, 8, 4, 7, 1, 10, 0, 0, 2, 3, 6, 9, 0, 0, 0, 0,
     3, 3, 1, 5, 0, 0, 0, 0, 2, 4, 6, 7, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
 fn rank_row(ppu: &Ppu) -> usize {
@@ -77,7 +83,7 @@ fn windowed(ppu: &Ppu, layer: usize, x: u16) -> bool {
     inside(ppu, x, half, logic)
 }
 
-/// Before the first pixel of a picture.
+/// Before the first pixel of a line.
 pub const NOTHING: Front = Front { layer: BACKDROP, colour: 0, exempt: true };
 
 fn backdrop(ppu: &Ppu) -> Front {
@@ -101,30 +107,33 @@ fn colour(ppu: &Ppu, layer: usize, dot: &Dot) -> u16 {
 }
 
 /// Finds the front layer of the main screen (`screen` 0) or the sub screen (1).
-fn front(ppu: &Ppu, sprites: u16, x: u16, screen: usize, right: bool) -> Front {
+fn front(ppu: &Ppu, runs: &mut [Run; 4], sprites: u16, x: u16, screen: usize, right: bool) -> Front {
     let shown = ppu.regs[0x2C + (screen & 1)];
     let masked = ppu.regs[0x2E + (screen & 1)];
     let row = (rank_row(ppu) & 15) * 16;
     let mode = ppu.regs[5] & 7;
     let mut best = backdrop(ppu);
     let mut best_rank = 0;
+    let covered = (masked & 0x10) != 0 && windowed(ppu, SPRITES, x);
+    if (shown & 0x10) != 0 && (sprites & 0xFF) != 0 && !covered {
+        let rank = RANK[(row + 8 + (((sprites >> 8) & 3) as usize)) & 255];
+        if rank > best_rank {
+            best_rank = rank;
+            let index = sprites & 0xFF;
+            best = Front { layer: SPRITES, colour: ppu.cgram[index as usize], exempt: index < 192 };
+        }
+    }
     for layer in 0..4usize {
         let bit = 1u8 << (layer as u32);
-        if (shown & bit) != 0 && !((masked & bit) != 0 && windowed(ppu, layer, x)) {
-            let dot = if mode == 7 { mode7::dot(ppu, layer, x) } else { background::dot(ppu, layer, x, right) };
-            let rank = RANK[(row + layer * 2 + (if dot.high { 1 } else { 0 })) % 160];
+        // The second of a layer's ranks is never the lower one.
+        let hopeful = RANK[(row + layer * 2 + 1) & 255] > best_rank;
+        if hopeful && (shown & bit) != 0 && !((masked & bit) != 0 && windowed(ppu, layer, x)) {
+            let dot = if mode == 7 { mode7::dot(ppu, layer, x) } else { background::dot(ppu, runs, layer, x, right) };
+            let rank = RANK[(row + layer * 2 + (if dot.high { 1 } else { 0 })) & 255];
             if dot.number != CLEAR.number && rank > best_rank {
                 best_rank = rank;
                 best = Front { layer, colour: colour(ppu, layer, &dot), exempt: false };
             }
-        }
-    }
-    let covered = (masked & 0x10) != 0 && windowed(ppu, SPRITES, x);
-    if (shown & 0x10) != 0 && (sprites & 0xFF) != 0 && !covered {
-        let rank = RANK[(row + 8 + (((sprites >> 8) & 3) as usize)) % 160];
-        if rank > best_rank {
-            let index = sprites & 0xFF;
-            best = Front { layer: SPRITES, colour: ppu.cgram[index as usize], exempt: index < 192 };
         }
     }
     best
@@ -154,6 +163,13 @@ fn channel(one: u16, two: u16, shift: u32, subtract: bool, half: bool) -> u16 {
     level << (shift & 15)
 }
 
+/// Whether a pixel takes part in colour math, by its main screen's front.
+fn mixed(ppu: &Ppu, main: &Front, x: u16) -> bool {
+    (ppu.regs[0x31] & (1u8 << ((main.layer & 7) as u32))) != 0
+        && !main.exempt
+        && !region(ppu, ppu.regs[0x30] >> 4, x)
+}
+
 /// Colour math: `shown` with `other`, by the rules for a pixel whose main screen's front is `main`.
 /// `empty` says that the sub screen had only its backdrop there.
 fn blend(ppu: &Ppu, main: &Front, shown: u16, other: u16, empty: bool, x: u16) -> u16 {
@@ -161,8 +177,7 @@ fn blend(ppu: &Ppu, main: &Front, shown: u16, other: u16, empty: bool, x: u16) -
     let math = ppu.regs[0x31];
     let black = region(ppu, select >> 6, x);
     let colour = if black { 0 } else { shown };
-    let wanted = (math & (1u8 << ((main.layer & 7) as u32))) != 0;
-    if !wanted || main.exempt || region(ppu, select >> 4, x) {
+    if !mixed(ppu, main, x) {
         return colour;
     }
     let half = (math & 0x40) != 0 && !black && !empty;
@@ -186,8 +201,9 @@ pub fn pixel(ppu: &Ppu, video: &mut Video, x: u16) {
     let fine = mode == 5 || mode == 6;
     let split = fine || (ppu.regs[0x33] & 8) != 0;
     let from_sub = (ppu.regs[0x30] & 2) != 0;
-    let main = front(ppu, sprites, x, 0, true);
-    let sub = if split || from_sub { front(ppu, sprites, x, 1, false) } else { backdrop(ppu) };
+    let main = front(ppu, &mut video.runs, sprites, x, 0, true);
+    // The sub screen matters only where something is made of it.
+    let sub = if split || (from_sub && mixed(ppu, &main, x)) { front(ppu, &mut video.runs, sprites, x, 1, false) } else { backdrop(ppu) };
     let empty = from_sub && sub.layer == BACKDROP;
     let light = ((ppu.regs[0] & 15) as u32) << 15;
     let other = if from_sub && !empty { sub.colour } else { ppu.fixed };
@@ -195,11 +211,13 @@ pub fn pixel(ppu: &Ppu, video: &mut Video, x: u16) {
     video.put(row + 1, shown);
     let mut left = shown;
     if split {
-        // The first dot has no pixel before it and takes its own: UNPINNED, after test pictures.
-        let before = if x > 0 { video.before } else { main };
+        // The first dot has no pixel before it, and no math: UNPINNED, after test pictures.
+        let before = if x > 0 { video.before } else { NOTHING };
         let place = if x > 0 { x - 1 } else { 0 };
         let bare = if x > 0 { video.empty } else { empty };
-        let under = if from_sub { before.colour } else { ppu.fixed };
+        // The math is the same as that pixel's: with the fixed colour if it had that.
+        // Anomie's regs.txt, "Hires math".
+        let under = if from_sub && !bare { before.colour } else { ppu.fixed };
         left = (blend(ppu, &before, sub.colour, under, bare, place) as u32) | light;
     }
     video.put(row, left);

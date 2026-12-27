@@ -31,10 +31,13 @@ HELD = {"MosaicMode3": 0x0010, "MosaicMode5": 0x0010, "WindowMultiHDMA": 0x0500,
 # Differences that were looked into and stand. They are still counted as differences.
 KNOWN = {
     "CPUMSC": "the picture was taken after pressing RESET, as its last test asks",
-    "InterlaceFont": "the picture's text is eight lines lower; perhaps another version of the program",
-    "RedSpace9BitHDMA": "brightness is rounded differently as the PNG is made",
-    "MosaicMode5": "the picture has mosaic blocks half as wide in hi-res; not settled which is right",
-    "InterlaceMoogle": "same outlines, some colours differ; not explained yet",
+    "InterlaceFont": "not a picture of this ROM: its rows of text stand in other distances than in the "
+                     "ROM's tiles, so no scroll could give it",
+    "MosaicMode5": "the picture has mosaic blocks half as wide in hi-res; two documents say that ours "
+                   "are right (docs/picture.md)",
+    "InterlaceMoogle": "not a screenshot: the file is the artwork, GFX/BG.png, with 2404 colours. Our "
+                       "screen is in every pixel what the ROM's tiles, map and palette say",
+    "LZ77WRAMGFX": "not a screenshot: the same artwork as InterlaceMoogle's",
     "RotZoom": "probably taken after button presses that are not recorded",
 }
 

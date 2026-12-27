@@ -16,6 +16,25 @@ pub struct Dot {
 
 pub const CLEAR: Dot = Dot { number: 0, base: 0, palette: 0, high: false };
 
+/// Eight dots in a row of one tile, kept because the next pixel mostly wants the same ones. Good only
+/// while nothing is written to the chip: `Ppu::draw` empties it each time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Run {
+    full: bool,
+    /// The place in the background, `cell` in units of eight dots.
+    cell: u16,
+    row: u16,
+    flipped: bool,
+    words: [u16; 4],
+    /// What the run's dots share.
+    base: u16,
+    palette: u16,
+    high: bool,
+}
+
+pub const NO_RUN: Run =
+    Run { full: false, cell: 0, row: 0, flipped: false, words: [0; 4], base: 0, palette: 0, high: false };
+
 /// Bits per pixel, by mode and background. 0: the mode lacks it.
 const DEPTH: [u8; 32] = [
     2, 2, 2, 2, 4, 4, 2, 0, 4, 4, 0, 0, 8, 4, 0, 0, 8, 2, 0, 0, 4, 2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
@@ -40,6 +59,7 @@ fn entry(ppu: &Ppu, layer: usize, column: u16, row: u16) -> u16 {
 }
 
 /// Offset-per-tile: in modes 2, 4 and 6 background 3 holds scroll values for the columns.
+/// https://snes.nesdev.org/wiki/Offset-per-tile
 fn offsets(ppu: &Ppu, layer: usize, mode: u8, x: u16, scroll: (u16, u16)) -> (u16, u16) {
     let column = x.wrapping_add(scroll.0 & 7) >> 3;
     // The first column keeps its scroll.
@@ -47,9 +67,14 @@ fn offsets(ppu: &Ppu, layer: usize, mode: u8, x: u16, scroll: (u16, u16)) -> (u1
         return scroll;
     }
     let source = ppu.layers[2];
-    let across = (column.wrapping_sub(1) << 3).wrapping_add(source.x & 0x3F8) >> 3;
+    // An entry of background 3 serves one column of 8 pixels, or two if its tiles are 16 wide. In
+    // mode 6 a tile's 16 dots are 8 pixels.
+    let large = (ppu.regs[5] & 0x40) != 0;
+    let wide: u32 = if large && mode != 6 { 4 } else { 3 };
+    let tall: u32 = if large { 4 } else { 3 };
+    let across = (column.wrapping_sub(1) << 3).wrapping_add(source.x & 0x3F8) >> wide;
     let wanted: u16 = if layer == 0 { 0x2000 } else { 0x4000 };
-    let first = entry(ppu, 2, across, source.y >> 3);
+    let first = entry(ppu, 2, across, source.y >> tall);
     let sideways = (scroll.0 & 7) | (first & 0x3F8);
     if mode == 4 {
         if (first & wanted) == 0 {
@@ -57,31 +82,33 @@ fn offsets(ppu: &Ppu, layer: usize, mode: u8, x: u16, scroll: (u16, u16)) -> (u1
         }
         return if (first & 0x8000) != 0 { (scroll.0, first & 0x3FF) } else { (sideways, scroll.1) };
     }
-    let second = entry(ppu, 2, across, source.y.wrapping_add(8) >> 3);
+    let second = entry(ppu, 2, across, source.y.wrapping_add(8) >> tall);
     let new_x = if (first & wanted) != 0 { sideways } else { scroll.0 };
     let new_y = if (second & wanted) != 0 { second & 0x3FF } else { scroll.1 };
     (new_x, new_y)
 }
 
-/// Applies the mosaic: every pixel of a block shows the block's first.
-pub fn blocky(ppu: &Ppu, layer: usize, x: u16) -> (u16, u16) {
+pub fn coarse(ppu: &Ppu, layer: usize) -> bool {
+    (ppu.regs[6] & (1u8 << ((layer & 3) as u32))) != 0
+}
+
+/// Applies the mosaic: every pixel of a block shows the block's first. `across` and `down` say
+/// whether it works in that direction.
+pub fn blocky(ppu: &Ppu, across: bool, down: bool, x: u16) -> (u16, u16) {
     let size = ((ppu.regs[6] >> 4) as u16) + 1;
-    if (ppu.regs[6] & (1u8 << ((layer & 3) as u32))) == 0 {
-        return (x, ppu.line);
-    }
-    let down = ppu.line.wrapping_sub(ppu.mosaic_line) % size;
-    (x - x % size, ppu.line.wrapping_sub(down))
+    (if across { x - x % size } else { x }, if down { ppu.mosaic_line } else { ppu.line })
 }
 
 /// The layer at pixel `x` of the current line. `right` picks the right half of a pixel where the
 /// mode has twice the usual number of them.
-pub fn dot(ppu: &Ppu, layer: usize, x: u16, right: bool) -> Dot {
+pub fn dot(ppu: &Ppu, runs: &mut [Run; 4], layer: usize, x: u16, right: bool) -> Dot {
     let mode = ppu.regs[5] & 7;
     let bits = depth(mode, layer);
     if bits == 0 {
         return CLEAR;
     }
-    let (px, line) = blocky(ppu, layer, x);
+    let blocks = coarse(ppu, layer);
+    let (px, line) = blocky(ppu, blocks, blocks, x);
     let own = ppu.layers[layer & 3];
     let mut scroll = (own.x, own.y);
     if mode == 2 || mode == 4 || mode == 6 {
@@ -91,18 +118,28 @@ pub fn dot(ppu: &Ppu, layer: usize, x: u16, right: bool) -> Dot {
     let mut column = px.wrapping_add(scroll.0);
     let mut row = line.wrapping_add(scroll.1);
     if fine {
-        // The mosaic makes one dot of the two: UNPINNED, after test pictures.
-        let coarse = (ppu.regs[6] & (1u8 << ((layer & 3) as u32))) != 0;
-        column = (column << 1) | (if right && !coarse { 1 } else { 0 });
+        // A mosaic of size X has blocks of 2X dots, and with interlace 2X half lines: even size 1
+        // makes one of two. Anomie's regs.txt and fullsnes ($2106) agree.
+        column = (column << 1) | (if right && !blocks { 1 } else { 0 });
         if ppu.interlaced() {
-            row = (line << 1).wrapping_add(if ppu.field { 1 } else { 0 }).wrapping_add(scroll.1);
+            row = (line << 1).wrapping_add(if ppu.field && !blocks { 1 } else { 0 }).wrapping_add(scroll.1);
         }
     }
     let large = (ppu.regs[5] & (0x10u8 << ((layer & 3) as u32))) != 0;
-    tile(ppu, layer, bits, column, row, (large || fine, large))
+    let kept = &mut runs[layer & 3];
+    if !kept.full || kept.cell != column >> 3 || kept.row != row {
+        *kept = fetch(ppu, layer, bits, column, row, (large || fine, large));
+    }
+    Dot {
+        number: number(&kept.words, if kept.flipped { column & 7 } else { 7 - (column & 7) }),
+        base: kept.base,
+        palette: kept.palette,
+        high: kept.high,
+    }
 }
 
-fn tile(ppu: &Ppu, layer: usize, bits: u8, column: u16, row: u16, large: (bool, bool)) -> Dot {
+/// Reads the tilemap and the tile for the eight dots around `column`.
+fn fetch(ppu: &Ppu, layer: usize, bits: u8, column: u16, row: u16, large: (bool, bool)) -> Run {
     let across = if large.0 { column >> 4 } else { column >> 3 };
     let down = if large.1 { row >> 4 } else { row >> 3 };
     let entry = entry(ppu, layer, across, down);
@@ -124,8 +161,18 @@ fn tile(ppu: &Ppu, layer: usize, bits: u8, column: u16, row: u16, large: (bool, 
     let palette = (entry >> 10) & 7;
     let first = if (ppu.regs[5] & 7) == 0 { ((layer & 3) as u16) << 5 } else { 0 };
     let size: u16 = if bits == 2 { 4 } else { 16 };
-    Dot {
-        number: planes(ppu, at, bits, 7 - (x & 7)),
+    let mut words = [0u16; 4];
+    for pair in 0..4u16 {
+        if pair * 2 < bits as u16 {
+            words[pair as usize] = ppu.word(at.wrapping_add(pair * 8));
+        }
+    }
+    Run {
+        full: true,
+        cell: column >> 3,
+        row,
+        flipped: flip_x != 0,
+        words,
         base: if bits == 8 { 0 } else { first + palette * size },
         palette,
         high: (entry & 0x2000) != 0,
@@ -133,13 +180,10 @@ fn tile(ppu: &Ppu, layer: usize, bits: u8, column: u16, row: u16, large: (bool, 
 }
 
 /// Gathers a pixel's bits from its tile's planes, two to a word.
-fn planes(ppu: &Ppu, at: u16, bits: u8, shift: u16) -> u16 {
-    let mut number = 0;
-    for pair in 0..4u16 {
-        if pair * 2 < bits as u16 {
-            let word = ppu.word(at.wrapping_add(pair * 8)) >> (shift & 7);
-            number = number | (((word & 1) | ((word >> 7) & 2)) << (pair * 2));
-        }
-    }
-    number
+fn number(words: &[u16; 4], shift: u16) -> u16 {
+    let pair = |word: u16| -> u16 {
+        let moved = word >> (shift & 7);
+        (moved & 1) | ((moved >> 7) & 2)
+    };
+    pair(words[0]) | (pair(words[1]) << 2) | (pair(words[2]) << 4) | (pair(words[3]) << 6)
 }
