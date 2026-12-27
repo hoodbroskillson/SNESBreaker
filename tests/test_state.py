@@ -37,6 +37,7 @@ STRUCTS = [
 CONSOLE = "crates/snes/src/state.rt saves it"
 LEFT_OUT = {
     ("Snes", "pads"): "each step begins by setting it",
+    ("Snes", "taps"): "each step begins by setting it",
     ("Apu", "ram"): CONSOLE,
     ("Apu", "ipl"): "an input of the model, which never changes",
     ("Ppu", "vram"): CONSOLE,

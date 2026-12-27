@@ -31,6 +31,8 @@ struct Session {
     /// The last frame was drawn, and no state was loaded since.
     drawn: bool,
     saved: Vec<Saved>,
+    /// The ports with a multitap. When there is one, commands name four pads.
+    taps: [bool; 2],
     /// Places in WRAM that every step's reply ends with.
     watched: Vec<(usize, usize)>,
 }
@@ -44,6 +46,23 @@ fn pad(text: &str) -> Option<u16> {
         return None;
     }
     Some((number(text, 16)? & 0xFFFF) as u16)
+}
+
+/// How many controllers a command names: two, or four when there is a multitap.
+fn pads_named(taps: [bool; 2]) -> usize {
+    if taps[0] || taps[1] { 4 } else { 2 }
+}
+
+/// The controllers at the start of a command.
+fn read_pads(words: &[&str], taps: [bool; 2]) -> Option<Input> {
+    let mut pads = [0u16; 4];
+    for i in 0..pads_named(taps) {
+        if i >= words.len() {
+            return None;
+        }
+        pads[i] = pad(words[i])?;
+    }
+    Some(Input { pads, taps, reset: false })
 }
 
 /// Reads places written as ADDRESS or ADDRESS:COUNT, the address in hexadecimal inside WRAM.
@@ -91,16 +110,18 @@ impl Session {
         text
     }
 
-    /// step PAD1 PAD2 [COUNT], or reset PAD1 PAD2.
+    /// step PADS [COUNT], or reset PADS.
     fn step(&mut self, words: &[&str], reset: bool) -> String {
-        let most = if reset { 2 } else { 3 };
-        if words.len() < 2 || words.len() > most {
+        let need = pads_named(self.taps);
+        let most = if reset { need } else { need + 1 };
+        if words.len() < need || words.len() > most {
             return error("wrong number of words");
         }
-        let (Some(first), Some(second)) = (pad(words[0]), pad(words[1])) else {
+        let Some(mut input) = read_pads(words, self.taps) else {
             return error("a pad is four hexadecimal digits");
         };
-        let count = if words.len() == 3 { number(words[2], 10) } else { Some(1) };
+        input.reset = reset;
+        let count = if words.len() > need { number(words[need], 10) } else { Some(1) };
         let Some(count) = count else {
             return error("bad count");
         };
@@ -108,23 +129,27 @@ impl Session {
             return error("too many frames");
         }
         for _ in 0..count {
-            self.frame(Input { pads: [first, second], reset });
+            self.frame(input);
         }
         self.stepped()
     }
 
-    /// trace PAD1 PAD2 PATH: one frame, with a line in the file for each instruction that began.
+    /// trace PADS PATH: one frame, with a line in the file for each instruction that began.
     fn trace(&mut self, rest: &str) -> String {
         let words: Vec<&str> = rest.split_whitespace().collect();
-        if words.len() < 3 {
+        let need = pads_named(self.taps);
+        if words.len() <= need {
             return error("wrong number of words");
         }
-        let (Some(first), Some(second)) = (pad(words[0]), pad(words[1])) else {
+        let Some(input) = read_pads(&words, self.taps) else {
             return error("a pad is four hexadecimal digits");
         };
-        // The path is what follows the two pads, so it may have spaces in it.
-        let path = rest.trim_start()[4..].trim_start()[4..].trim();
-        let input = Input { pads: [first, second], reset: false };
+        // The path is what follows the pads, so it may have spaces in it.
+        let mut path = rest.trim_start();
+        for _ in 0..need {
+            path = path[4..].trim_start();
+        }
+        let path = path.trim();
         let mut text = String::new();
         loop {
             let begins = self.snes.cpu.sync();
@@ -161,7 +186,7 @@ impl Session {
             }
         }
         for i in 0..pads.len() {
-            self.frame(Input { pads: [pads[i], 0], reset: false });
+            self.frame(Input { pads: [pads[i], 0, 0, 0], taps: self.taps, reset: false });
         }
         self.stepped()
     }
@@ -280,6 +305,13 @@ impl Session {
             "movie" | "png" | "save-file" => self.write(words[0], line[words[0].len()..].trim()),
             "load-file" => self.load_file(line[words[0].len()..].trim()),
             "hash" => format!("ok {:016x}", run::hash(&snes::state::save(&self.snes))),
+            "taps" => {
+                if rest.len() != 2 {
+                    return error("taps 0 0, taps 1 0, taps 0 1 or taps 1 1");
+                }
+                self.taps = [rest[0] == "1", rest[1] == "1"];
+                String::from("ok")
+            }
             "picture" => {
                 if rest.len() != 1 || (rest[0] != "on" && rest[0] != "off") {
                     return error("picture on, or picture off");
@@ -308,6 +340,7 @@ pub fn pipe(options: &Options) -> bool {
         known: options.load.is_empty(),
         drawn: false,
         saved: Vec::new(),
+        taps: [false; 2],
         watched: Vec::new(),
     };
     session.out.video.on = false;

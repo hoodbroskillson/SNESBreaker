@@ -66,9 +66,15 @@ impl PowerOn {
 }
 
 /// The controllers' buttons, as $4218 shows them: B Y Select Start Up Down Left Right A X L R.
+///
+/// Each port has two data lines, and $4218, $421A, $421C and $421E show port 1's first, port 2's
+/// first, port 1's second and port 2's second. A controller answers on its port's first line.
+/// `taps` says which ports have a multitap, with a controller on both of its lines. In a port
+/// without one the second line reads 0, and its place in `pads` is not looked at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Input {
-    pub pads: [u16; 2],
+    pub pads: [u16; 4],
+    pub taps: [bool; 2],
     pub reset: bool,
 }
 
@@ -137,13 +143,14 @@ pub struct Snes {
     multiply_left: u8,
     divide_left: u8,
 
-    pub pads: [u16; 2],
+    pub pads: [u16; 4],
+    taps: [bool; 2],
     strobe: bool,
-    serial: [u16; 2],
-    pub joy: [u16; 2],
+    serial: [u16; 4],
+    pub joy: [u16; 4],
     auto_left: u8,
     auto_wait: u8,
-    auto_bits: [u8; 2],
+    auto_bits: [u8; 4],
 
     pub channels: [Channel; 8],
     pub dma_on: u8,
@@ -198,13 +205,14 @@ impl Snes {
             shift: 0,
             multiply_left: 0,
             divide_left: 0,
-            pads: [0; 2],
+            pads: [0; 4],
+            taps: [false; 2],
             strobe: false,
-            serial: [0; 2],
-            joy: [0; 2],
+            serial: [0; 4],
+            joy: [0; 4],
             auto_left: 0,
             auto_wait: 0,
-            auto_bits: [0; 2],
+            auto_bits: [0; 4],
             channels: [Channel::new(); 8],
             dma_on: 0,
             hdma_on: 0,
@@ -259,6 +267,7 @@ impl Snes {
         out.sample = None;
         out.frame = false;
         self.pads = input.pads;
+        self.taps = input.taps;
         if input.reset {
             // It cuts the CPU's cycle short, so that what follows does not depend on it.
             self.cpu.clock(self.mdr, Lines { nmi: false, irq: false, reset: true });

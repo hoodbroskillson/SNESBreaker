@@ -17,15 +17,21 @@ A pad is four hexadecimal digits, as $4218 shows it:
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | B | Y | Select | Start | Up | Down | Left | Right | A | X | L | R |
 
+PADS below is two of these, for the first controller of each port. After `taps` has put a multitap into
+a port PADS is four, in the order of $4218, $421A, $421C and $421E; the word for a line that has no pad
+must be there but does nothing.
+
 A frame ends when vertical blank starts, as in `snesbreaker run`. A place is `ADDRESS` or
 `ADDRESS:COUNT`: the address in hexadecimal inside work RAM, 00000 to 1FFFF for $7E0000 to $7FFFFF,
 and the count of bytes in decimal.
 
 | Command | What it does | Answer |
 |---|---|---|
-| `step PAD1 PAD2 [COUNT]` | holds these for COUNT frames, 1 if not given | moved |
-| `reset PAD1 PAD2` | one frame, with RESET pressed at its start | moved |
-| `play PAD1 PAD1 ...` | one frame for each word; the second pad is idle | moved |
+| `step PADS [COUNT]` | holds these for COUNT frames, 1 if not given | moved |
+| `reset PADS` | one frame, with RESET pressed at its start | moved |
+| `play PAD1 PAD1 ...` | one frame for each word; the other pads are idle | moved |
+| `taps A B` | 1 or 0 for each port: whether it has a multitap from here on. `load` does not change it | `ok` |
+| `trace PADS PATH` | one frame, with a line in the file for each instruction, below | moved |
 | `watch PLACE ...` | chooses the bytes that every `moved` ends with | moved |
 | `peek PLACE ...` | reads work RAM | `ok` and one hexadecimal word a place |
 | `save SLOT` | keeps the state in memory, slots 0 to 65535 | moved |
@@ -37,6 +43,10 @@ and the count of bytes in decimal.
 | `picture on` or `off` | whether the frames after this are drawn; off at first | `ok` |
 | `png PATH` | writes the last frame, if it was drawn | `ok BYTES` |
 | `hash` | a hash of the state, the one that `run --hash` prints | `ok HASH` |
+
+A line of `trace` has the bank and address of the instruction and its first byte, and then the state
+before it: `014016 FB A=4A5F X=0009 Y=0074 S=01E6 D=0000 B=01 P=F9 E=0 V=58 H=630`, where V is the line
+of the picture and H the clock within it.
 
 `moved` is `ok FRAMES` and then the watched places. FRAMES counts from power on along this line of
 play, so `load` takes it back. After `load-file` it counts from that state, and `movie` is refused,

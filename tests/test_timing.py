@@ -73,7 +73,8 @@ def assembled(name, defines=()):
 
 
 def run(name, frames, defines=(), trace=0, peeks=0, pads=(0, 0), region="ntsc", resets=()):
-    """Runs a program. Returns its trace, and the first `peeks` bytes of WRAM."""
+    """Runs a program. Returns its trace, and the first `peeks` bytes of WRAM. `pads` may name four,
+    and None for the third or fourth where the port has no multitap."""
     rom = assembled(name, defines)
     with tempfile.TemporaryDirectory() as folder:
         path, movie = os.path.join(folder, "rom.sfc"), os.path.join(folder, "movie")
@@ -82,7 +83,8 @@ def run(name, frames, defines=(), trace=0, peeks=0, pads=(0, 0), region="ntsc", 
         with open(movie, "w") as file:
             file.write("snesbreaker movie 1\n")
             for i in range(frames):
-                file.write(f"{pads[0]:04X} {pads[1]:04X}{' reset' if i in resets else ''}\n")
+                held = " ".join("----" if pad is None else f"{pad:04X}" for pad in pads)
+                file.write(f"{held}{' reset' if i in resets else ''}\n")
         words = [w for i in range(peeks) for w in ("--peek", f"{i:X}")]
         text = subprocess.run([BINARY, "run", path, "--frames", str(frames), "--trace", str(trace),
                                "--region", region, "--movie", movie, *words],
@@ -391,6 +393,22 @@ class Registers(unittest.TestCase):
         joys = [b.x for a, b in zip(rows, rows[1:]) if a.op == 0xAE]
         self.assertEqual(joys, [0x8351, 0x1230, 0, 0] * 6)
         self.assertEqual(ram[0], 0x41)
+
+    def test_multitaps(self):
+        """A second controller answers on a port's second data line, which is 1 while the strobe is
+        up; without a multitap that line reads 0."""
+        words = (0x8351, 0x1230, 0xA5C7, 0x0FF1)
+        for taps in ((True, True), (True, False), (False, True), (False, False)):
+            pads = words[:2] + tuple(w if tap else None for w, tap in zip(words[2:], taps))
+            _, ram = run("taps", 2, peeks=0x32, pads=pads if any(taps) else words[:2])
+            for port in 0, 1:
+                self.assertEqual(ram[port] >> 1 & 1, taps[port])
+                read = ram[2 + 20 * port:][:20]
+                for line, word in (0, words[port]), (1, words[2 + port] if taps[port] else None):
+                    sent = [word >> (15 - i) & 1 for i in range(16)] + [1] * 4 if word is not None else [0] * 20
+                    self.assertEqual([byte >> line & 1 for byte in read], sent, (taps, port, line))
+            joys = [ram[i] | ram[i + 1] << 8 for i in range(0x2A, 0x32, 2)]
+            self.assertEqual(joys, [*words[:2], *(w if tap else 0 for w, tap in zip(words[2:], taps))])
 
     def test_math(self):
         _, ram = run("math", 1, peeks=10)

@@ -220,7 +220,7 @@ impl Snes {
 
     fn start_pads(&mut self) {
         self.serial = self.pads;
-        self.joy = [0; 2];
+        self.joy = [0; 4];
         self.auto_left = PAD_STEPS;
         self.auto_wait = 0;
     }
@@ -247,7 +247,7 @@ impl Snes {
         if self.auto_left == PAD_STEPS - 1 {
             return;
         }
-        for i in 0..2 {
+        for i in 0..4 {
             if (self.auto_left & 1) != 0 {
                 self.auto_bits[i] = self.pull(i);
             } else {

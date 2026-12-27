@@ -53,7 +53,7 @@ impl Player {
         if job.state >= batch.states.len() {
             return None;
         }
-        let input = Input { pads: [job.pad, 0], reset: false };
+        let input = Input { pads: [job.pad, 0, 0, 0], taps: [false; 2], reset: false };
         if !snes::state::load(&mut self.snes, &batch.states[job.state]) || !frame(&mut self.snes, &input, &mut self.out)
         {
             return None;

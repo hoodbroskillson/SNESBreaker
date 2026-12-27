@@ -28,7 +28,9 @@ use std::process::ExitCode;
 fn buttons(step: u64) -> Input {
     let n = (step >> 12) as u32;
     let pads = n.wrapping_mul(0x9E3779B1) >> 16;
-    Input { pads: [pads as u16, (pads as u16).rotate_left(5)], reset: step == 700_003 }
+    let pads = pads as u16;
+    let all = [pads, pads.rotate_left(5), pads.rotate_left(9), pads.rotate_left(13)];
+    Input { pads: all, taps: [(step & 0x40000) != 0, (step & 0x80000) != 0], reset: step == 700_003 }
 }
 
 fn console(image: &[u8], pal: bool, other: bool) -> Snes {

@@ -217,7 +217,7 @@ fn opening(job: &Job) -> Option<Vec<Input>> {
     if let Some(n) = job.frames {
         inputs.truncate(n as usize);
         while (inputs.len() as u64) < n {
-            inputs.push(Input { pads: [0; 2], reset: false });
+            inputs.push(Input { pads: [0; 4], taps: [false; 2], reset: false });
         }
     }
     Some(inputs)
@@ -247,7 +247,7 @@ fn replays(job: &Job, inputs: &[Input], path: &[u16]) -> bool {
         if classify(&snes.wram, &job.query.goals, &job.query.avoids) != Class::Live {
             return false;
         }
-        if !frame(&mut snes, &Input { pads: [path[i], 0], reset: false }, &mut out) {
+        if !frame(&mut snes, &Input { pads: [path[i], 0, 0, 0], taps: [false; 2], reset: false }, &mut out) {
             return false;
         }
     }
@@ -260,7 +260,7 @@ fn write(job: &Job, inputs: &[Input], path: &[u16]) -> bool {
     }
     let mut all: Vec<Input> = inputs.to_vec();
     for i in 0..path.len() {
-        all.push(Input { pads: [path[i], 0], reset: false });
+        all.push(Input { pads: [path[i], 0, 0, 0], taps: [false; 2], reset: false });
     }
     if std::fs::write(&job.write, movie::write(&all).as_bytes()).is_err() {
         say(&format!("snesbreaker: cannot write {}\n", job.write));
