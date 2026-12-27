@@ -1,6 +1,7 @@
 //! The sound unit's part of a savestate.
 #![dialect(Rust)]
 
+use crate::dsp::Dsp;
 use crate::voice::Voice;
 use crate::{Apu, Timer};
 use codec::{Reader, put_bool, put_i16, put_u16, put_u8};
@@ -12,7 +13,8 @@ fn save_voice(voice: &Voice, out: &mut Vec<u8>) {
     put_u8(out, voice.ring);
     put_u16(out, voice.block);
     put_u8(out, voice.offset);
-    put_u8(out, voice.header);
+    put_u8(out, voice.source);
+    put_bool(out, voice.looping);
     put_u16(out, voice.position);
     put_u8(out, voice.delay);
     put_u8(out, voice.stage);
@@ -29,7 +31,8 @@ fn load_voice(from: &mut Reader) -> Voice {
     voice.ring = from.below(12);
     voice.block = from.u16();
     voice.offset = from.below(9);
-    voice.header = from.u8();
+    voice.source = from.u8();
+    voice.looping = from.bool();
     voice.position = from.u16();
     voice.delay = from.below(6);
     voice.stage = from.below(4);
@@ -50,24 +53,108 @@ fn load_timer(from: &mut Reader) -> Timer {
     Timer { on: from.bool(), target: from.u8(), stage: from.u8(), count: from.below(16) }
 }
 
+/// The latches of single bytes, in the order that both ways use.
+fn bytes(dsp: &Dsp) -> [u8; 14] {
+    [
+        dsp.key_on,
+        dsp.keyed,
+        dsp.released,
+        dsp.adsr1,
+        dsp.header,
+        dsp.byte,
+        dsp.end_next,
+        dsp.outx_next,
+        dsp.envx_next,
+        dsp.bend,
+        dsp.noisy,
+        dsp.echoing,
+        dsp.directory,
+        dsp.echo_page,
+    ]
+}
+
+fn save_dsp(dsp: &Dsp, out: &mut Vec<u8>) {
+    out.extend_from_slice(&dsp.registers);
+    for i in 0..8 {
+        save_voice(&dsp.voices[i], out);
+    }
+    put_u16(out, dsp.counter);
+    put_i16(out, dsp.noise);
+    put_bool(out, dsp.odd);
+    out.extend_from_slice(&bytes(dsp));
+    put_u16(out, dsp.pitch);
+    for side in 0..2 {
+        put_i16(out, dsp.dry[side]);
+        put_i16(out, dsp.wet[side]);
+        put_i16(out, dsp.filtered[side]);
+        put_i16(out, dsp.feed[side]);
+    }
+    for i in 0..16 {
+        put_i16(out, dsp.history[i]);
+    }
+    put_u8(out, dsp.taken);
+    put_i16(out, dsp.left);
+    put_bool(out, dsp.echo_off);
+    put_u16(out, dsp.echo_base);
+    put_u16(out, dsp.echo_at);
+    put_u16(out, dsp.echo_length);
+    put_u8(out, dsp.echo_size);
+}
+
+fn load_bytes(dsp: &mut Dsp, from: &mut Reader) {
+    dsp.key_on = from.u8();
+    dsp.keyed = from.u8();
+    dsp.released = from.u8();
+    dsp.adsr1 = from.u8();
+    dsp.header = from.u8();
+    dsp.byte = from.u8();
+    dsp.end_next = from.u8();
+    dsp.outx_next = from.u8();
+    dsp.envx_next = from.u8();
+    dsp.bend = from.u8();
+    dsp.noisy = from.u8();
+    dsp.echoing = from.u8();
+    dsp.directory = from.u8();
+    dsp.echo_page = from.u8();
+}
+
+fn load_dsp(dsp: &mut Dsp, from: &mut Reader) {
+    for i in 0..128 {
+        dsp.registers[i] = from.u8();
+    }
+    for i in 0..8 {
+        dsp.voices[i] = load_voice(from);
+    }
+    dsp.counter = from.u16();
+    dsp.noise = from.i16();
+    dsp.odd = from.bool();
+    load_bytes(dsp, from);
+    dsp.pitch = from.u16();
+    for side in 0..2 {
+        dsp.dry[side] = from.i16();
+        dsp.wet[side] = from.i16();
+        dsp.filtered[side] = from.i16();
+        dsp.feed[side] = from.i16();
+    }
+    for i in 0..16 {
+        dsp.history[i] = from.i16();
+    }
+    dsp.taken = from.below(8);
+    dsp.left = from.i16();
+    dsp.echo_off = from.bool();
+    dsp.echo_base = from.u16();
+    dsp.echo_at = from.u16();
+    dsp.echo_length = from.u16();
+    dsp.echo_size = from.below(16);
+}
+
 pub fn save(apu: &Apu, out: &mut Vec<u8>) {
     spc::state::save(&apu.spc, out);
-    out.extend_from_slice(&apu.dsp.registers);
-    for i in 0..8 {
-        save_voice(&apu.dsp.voices[i], out);
-    }
-    put_u16(out, apu.dsp.counter);
-    put_i16(out, apu.dsp.noise);
-    put_bool(out, apu.dsp.odd);
-    put_u8(out, apu.dsp.key_on);
-    for i in 0..16 {
-        put_i16(out, apu.dsp.history[i]);
-    }
-    put_u8(out, apu.dsp.taken);
-    put_u16(out, apu.dsp.echo_at);
-    put_u16(out, apu.dsp.echo_length);
+    save_dsp(&apu.dsp, out);
     put_bool(out, apu.ipl_on);
     put_u8(out, apu.dsp_at);
+    put_u8(out, apu.test);
+    put_u8(out, apu.waited);
     out.extend_from_slice(&apu.to_apu);
     out.extend_from_slice(&apu.to_cpu);
     for i in 0..3 {
@@ -79,24 +166,11 @@ pub fn save(apu: &Apu, out: &mut Vec<u8>) {
 
 pub fn load(apu: &mut Apu, from: &mut Reader) {
     spc::state::load(&mut apu.spc, from);
-    for i in 0..128 {
-        apu.dsp.registers[i] = from.u8();
-    }
-    for i in 0..8 {
-        apu.dsp.voices[i] = load_voice(from);
-    }
-    apu.dsp.counter = from.u16();
-    apu.dsp.noise = from.i16();
-    apu.dsp.odd = from.bool();
-    apu.dsp.key_on = from.u8();
-    for i in 0..16 {
-        apu.dsp.history[i] = from.i16();
-    }
-    apu.dsp.taken = from.below(8);
-    apu.dsp.echo_at = from.u16();
-    apu.dsp.echo_length = from.u16();
+    load_dsp(&mut apu.dsp, from);
     apu.ipl_on = from.bool();
     apu.dsp_at = from.u8();
+    apu.test = from.u8();
+    apu.waited = from.below(10);
     for i in 0..4 {
         apu.to_apu[i] = from.u8();
     }

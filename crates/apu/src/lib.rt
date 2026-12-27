@@ -3,7 +3,11 @@
 //! It has its own oscillator. Nothing here knows the console's clock: crates/snes decides, from a
 //! power-on parameter, how many of these cycles fall into each of its own.
 //!
-//! Reference: https://wiki.superfamicom.org/spc700-reference
+//! References:
+//! - https://wiki.superfamicom.org/spc700-reference
+//! - https://www.romhacking.net/documents/197/ (anomie's SPC700 document: timers, $F0 to $FF)
+//! - https://snes.nesdev.org/wiki/S-SMP
+//! docs/sound.md says which fact comes from where, and which are still open.
 #![dialect(Rust)]
 #![targets("x86_64-linux")]
 #![total]
@@ -34,15 +38,23 @@ pub struct Apu {
     pub ipl: [u8; 64],
     pub ipl_on: bool,
     pub dsp_at: u8,
+    /// $F0, which slows the processor and stops timers and RAM. $0A is the ordinary setting.
+    pub test: u8,
+    /// Cycles that the access under way has already waited.
+    pub waited: u8,
     /// What the main CPU wrote, for the SPC700 to read, and the other way round.
     pub to_apu: [u8; 4],
     pub to_cpu: [u8; 4],
     pub timers: [Timer; 3],
-    /// Cycles since the last sample's start, times 1, in a ring of 128 that the timers divide.
+    /// Counts cycles in a ring of 128: the timers' fixed divider, and the S-DSP's step below 32.
     pub phase: u8,
 }
 
 const IDLE: Timer = Timer { on: false, target: 0, stage: 0, count: 0 };
+
+/// Cycles that an access waits at each speed that $F0 can choose: bits 6-7 for registers, the boot
+/// ROM and internal cycles, bits 4-5 for RAM. https://nesdev.nes.science/f12/t16140.xhtml
+const WAITS: [u8; 4] = [0, 1, 4, 9];
 
 impl Apu {
     pub fn power_on(ipl: [u8; 64], ram: Bytes) -> Apu {
@@ -54,29 +66,53 @@ impl Apu {
             ipl,
             ipl_on: true,
             dsp_at: 0,
+            test: 0x0A,
+            waited: 0,
             to_apu: [0; 4],
             to_cpu: [0; 4],
-            timers: [IDLE; 3],
+            timers: [Timer { count: 15, ..IDLE }; 3],
             phase: 0,
         }
     }
 
-    /// RESET restarts the processor and mutes the sound; RAM keeps its contents.
+    /// RESET restarts the processor and mutes the sound. RAM, the S-DSP's registers and the timers'
+    /// targets keep their contents.
     pub fn reset(&mut self) {
         let start = ((self.ipl[63] as u16) << 8) | (self.ipl[62] as u16);
         self.spc = Spc::power_on(start);
-        self.dsp = Dsp::new();
+        self.dsp.reset();
         self.ipl_on = true;
         self.dsp_at = 0;
+        self.test = 0x0A;
+        self.waited = 0;
         self.to_apu = [0; 4];
         self.to_cpu = [0; 4];
-        self.timers = [IDLE; 3];
+        for i in 0..3 {
+            self.timers[i] = Timer { target: self.timers[i].target, ..IDLE };
+        }
         self.phase = 0;
     }
 
-    /// One SPC700 cycle, 1/1,024,000 of a second nominally. Every 32nd gives a sample.
+    /// One SPC700 cycle, 1/1,024,000 of a second nominally. One in 32 finishes a sample.
+    /// The processor comes first in a cycle, then the timers and the S-DSP: UNPINNED.
     pub fn cycle(&mut self) -> Option<Sample> {
+        self.processor();
+        self.phase = self.phase.wrapping_add(1) & 0x7F;
+        self.run_timers();
+        self.dsp.step(self.phase & 31, &mut self.ram, (self.test & 2) != 0)
+    }
+
+    fn processor(&mut self) {
         let pins = self.spc.pins();
+        if (self.test & 0xF0) != 0 {
+            let inside = !pins.valid || (pins.addr & 0xFFF0) == 0x00F0 || (pins.addr >= 0xFFC0 && self.ipl_on);
+            let speed = if inside { self.test >> 6 } else { (self.test >> 4) & 3 };
+            if self.waited < WAITS[(speed & 3) as usize] {
+                self.waited = self.waited.wrapping_add(1);
+                return;
+            }
+        }
+        self.waited = 0;
         let data = if !pins.valid {
             0
         } else if pins.write {
@@ -86,13 +122,13 @@ impl Apu {
             self.read(pins.addr)
         };
         self.spc.clock(data);
-        self.phase = self.phase.wrapping_add(1) & 0x7F;
-        self.run_timers();
-        if (self.phase & 31) == 0 { Some(self.dsp.sample(&mut self.ram)) } else { None }
     }
 
-    /// Timers 0 and 1 step at 8 kHz, timer 2 at 64 kHz.
+    /// Timers 0 and 1 step at 8 kHz, timer 2 at 64 kHz. The divider before them never stops.
     fn run_timers(&mut self) {
+        if (self.test & 9) != 8 {
+            return;
+        }
         if (self.phase & 15) == 0 {
             self.timers[2].step();
         }
@@ -107,6 +143,9 @@ impl Apu {
             self.read_register((addr & 15) as u8)
         } else if addr >= 0xFFC0 && self.ipl_on {
             self.ipl[(addr & 0x3F) as usize]
+        } else if (self.test & 4) != 0 {
+            // RAM is off. What the bus holds then is UNPINNED; $FF, STOP, fits "locks up".
+            0xFF
         } else {
             self.ram.get(addr as usize)
         }
@@ -114,7 +153,7 @@ impl Apu {
 
     fn read_register(&mut self, at: u8) -> u8 {
         match at {
-            2 => self.dsp_at,
+            2 => self.dsp_at & 0x7F,
             3 => self.dsp.read(self.dsp_at),
             4 | 5 | 6 | 7 => self.to_apu[(at & 3) as usize],
             8 => self.ram.get(0xF8),
@@ -128,15 +167,23 @@ impl Apu {
 
     /// A write always reaches RAM too, even under a register or the boot ROM.
     fn write(&mut self, addr: u16, data: u8) {
-        self.ram.set(addr as usize, data);
-        if (addr & 0xFFF0) == 0x00F0 {
+        let register = (addr & 0xFFF0) == 0x00F0;
+        if register || (self.test & 2) != 0 {
+            self.ram.set(addr as usize, data);
+        }
+        if register {
             self.write_register((addr & 15) as u8, data);
         }
     }
 
-    /// $F0, the test register, is left out: no game writes it.
     fn write_register(&mut self, at: u8, data: u8) {
         match at {
+            0 => {
+                // Not while the direct page is page 1.
+                if (self.spc.psw & spc::FLAG_P) == 0 {
+                    self.test = data;
+                }
+            }
             1 => self.control(data),
             2 => self.dsp_at = data,
             3 => self.dsp.write(self.dsp_at, data),
@@ -181,6 +228,7 @@ impl Timer {
         count
     }
 
+    /// Only turning a stopped timer on clears it.
     fn switch(&mut self, on: bool) {
         if on && !self.on {
             self.stage = 0;
