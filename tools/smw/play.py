@@ -51,7 +51,7 @@ class Mario:
         self.x = int.from_bytes(seen[4][:2], "little", signed=True) + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
-        self.sprites, self.swims = seen[10], seen[12][0] != 0
+        self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
 
     def boss(self):
         """Which block the boss of the castle is on, if there is one."""
