@@ -97,7 +97,8 @@ CHIPS = {
         ring <12
         block u16
         offset <9
-        header u8
+        source u8
+        looping bool
         position u16
         delay <6
         stage <4
@@ -111,10 +112,32 @@ CHIPS = {
         noise i16
         odd bool
         key_on u8
+        keyed u8
+        released u8
+        pitch u16
+        adsr1 u8
+        header u8
+        byte u8
+        end_next u8
+        outx_next u8
+        envx_next u8
+        bend u8
+        noisy u8
+        echoing u8
+        directory u8
+        dry i16s*2
+        wet i16s*2
         history i16s*16
         taken <8
+        filtered i16s*2
+        feed i16s*2
+        left i16
+        echo_off bool
+        echo_page u8
+        echo_base u16
         echo_at u16
         echo_length u16
+        echo_size <16
     struct Apu
         spc spc.Spc
         dsp Dsp
@@ -122,6 +145,8 @@ CHIPS = {
         ipl - an input of the model, which never changes
         ipl_on bool
         dsp_at u8
+        test u8
+        waited <10
         to_apu bytes*4
         to_cpu bytes*4
         timers Timer*3
@@ -175,6 +200,7 @@ CHIPS = {
         range_over bool
         time_over bool
         mosaic_line u16
+        mosaic_size u8
         pal - the console saves its own, which is the same
     """),
 }

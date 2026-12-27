@@ -37,7 +37,8 @@ fn save_voice(voice: &Voice, out: &mut Vec<u8>)
     put_u8(out, voice.ring);
     put_u16(out, voice.block);
     put_u8(out, voice.offset);
-    put_u8(out, voice.header);
+    put_u8(out, voice.source);
+    put_bool(out, voice.looping);
     put_u16(out, voice.position);
     put_u8(out, voice.delay);
     put_u8(out, voice.stage);
@@ -54,7 +55,8 @@ fn load_voice(from: &mut Reader) -> Voice
     let ring = from.below(12);
     let block = from.u16();
     let offset = from.below(9);
-    let header = from.u8();
+    let source = from.u8();
+    let looping = from.bool();
     let position = from.u16();
     let delay = from.below(6);
     let stage = from.below(4);
@@ -62,7 +64,8 @@ fn load_voice(from: &mut Reader) -> Voice
     let hidden = from.i16();
     let output = from.i16();
     Voice {
-        samples, ring, block, offset, header, position, delay, stage, envelope, hidden, output,
+        samples, ring, block, offset, source, looping, position, delay, stage, envelope, hidden,
+        output,
     }
 }
 
@@ -77,10 +80,32 @@ fn save_dsp(dsp: &Dsp, out: &mut Vec<u8>)
     put_i16(out, dsp.noise);
     put_bool(out, dsp.odd);
     put_u8(out, dsp.key_on);
+    put_u8(out, dsp.keyed);
+    put_u8(out, dsp.released);
+    put_u16(out, dsp.pitch);
+    put_u8(out, dsp.adsr1);
+    put_u8(out, dsp.header);
+    put_u8(out, dsp.byte);
+    put_u8(out, dsp.end_next);
+    put_u8(out, dsp.outx_next);
+    put_u8(out, dsp.envx_next);
+    put_u8(out, dsp.bend);
+    put_u8(out, dsp.noisy);
+    put_u8(out, dsp.echoing);
+    put_u8(out, dsp.directory);
+    put_i16s(out, &dsp.dry);
+    put_i16s(out, &dsp.wet);
     put_i16s(out, &dsp.history);
     put_u8(out, dsp.taken);
+    put_i16s(out, &dsp.filtered);
+    put_i16s(out, &dsp.feed);
+    put_i16(out, dsp.left);
+    put_bool(out, dsp.echo_off);
+    put_u8(out, dsp.echo_page);
+    put_u16(out, dsp.echo_base);
     put_u16(out, dsp.echo_at);
     put_u16(out, dsp.echo_length);
+    put_u8(out, dsp.echo_size);
 }
 
 fn load_dsp(dsp: &mut Dsp, from: &mut Reader)
@@ -101,10 +126,32 @@ fn load_dsp(dsp: &mut Dsp, from: &mut Reader)
     dsp.noise = from.i16();
     dsp.odd = from.bool();
     dsp.key_on = from.u8();
+    dsp.keyed = from.u8();
+    dsp.released = from.u8();
+    dsp.pitch = from.u16();
+    dsp.adsr1 = from.u8();
+    dsp.header = from.u8();
+    dsp.byte = from.u8();
+    dsp.end_next = from.u8();
+    dsp.outx_next = from.u8();
+    dsp.envx_next = from.u8();
+    dsp.bend = from.u8();
+    dsp.noisy = from.u8();
+    dsp.echoing = from.u8();
+    dsp.directory = from.u8();
+    from.i16s(&mut dsp.dry);
+    from.i16s(&mut dsp.wet);
     from.i16s(&mut dsp.history);
     dsp.taken = from.below(8);
+    from.i16s(&mut dsp.filtered);
+    from.i16s(&mut dsp.feed);
+    dsp.left = from.i16();
+    dsp.echo_off = from.bool();
+    dsp.echo_page = from.u8();
+    dsp.echo_base = from.u16();
     dsp.echo_at = from.u16();
     dsp.echo_length = from.u16();
+    dsp.echo_size = from.below(16);
 }
 
 /// Appends the state's bytes.
@@ -115,6 +162,8 @@ pub fn save(apu: &Apu, out: &mut Vec<u8>)
     save_dsp(&apu.dsp, out);
     put_bool(out, apu.ipl_on);
     put_u8(out, apu.dsp_at);
+    put_u8(out, apu.test);
+    put_u8(out, apu.waited);
     put_bytes(out, &apu.to_apu);
     put_bytes(out, &apu.to_cpu);
     for timer in &apu.timers {
@@ -131,6 +180,8 @@ pub fn load(apu: &mut Apu, from: &mut Reader)
     load_dsp(&mut apu.dsp, from);
     apu.ipl_on = from.bool();
     apu.dsp_at = from.u8();
+    apu.test = from.u8();
+    apu.waited = from.below(10);
     from.bytes(&mut apu.to_apu);
     from.bytes(&mut apu.to_cpu);
     apu.timers = [

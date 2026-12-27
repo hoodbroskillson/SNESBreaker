@@ -146,6 +146,7 @@ encode_ppu c =
   ++ encode_bool c.range_over
   ++ encode_bool c.time_over
   ++ encode_u16 c.mosaic_line
+  ++ encode_u8 c.mosaic_size
 
 unfoldable pub decode_ppu : Ppu → Source → Ppu × Source
 decode_ppu old from =
@@ -178,6 +179,7 @@ decode_ppu old from =
   and_then (decode_bool from) λ range_over_read from.
   and_then (decode_bool from) λ time_over_read from.
   and_then (decode_u16 from) λ mosaic_line_read from.
+  and_then (decode_u8 from) λ mosaic_size_read from.
   (record {
     vram = old.vram;
     oam = oam_read;
@@ -209,5 +211,6 @@ decode_ppu old from =
     range_over = range_over_read;
     time_over = time_over_read;
     mosaic_line = mosaic_line_read;
+    mosaic_size = mosaic_size_read;
     pal = old.pal;
   }, from)

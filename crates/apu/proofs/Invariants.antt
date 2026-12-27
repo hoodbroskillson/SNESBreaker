@@ -29,6 +29,8 @@ state-save = record {
         ++ encode_dsp now.args.apu.now.dsp
         ++ encode_bool now.args.apu.now.ipl_on
         ++ encode_u8 now.args.apu.now.dsp_at
+        ++ encode_u8 now.args.apu.now.test
+        ++ encode_u8 now.args.apu.now.waited
         ++ now.args.apu.now.to_apu
         ++ now.args.apu.now.to_cpu
         ++ encode_all encode_timer now.args.apu.now.timers);

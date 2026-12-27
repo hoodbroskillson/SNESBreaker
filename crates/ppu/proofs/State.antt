@@ -84,7 +84,8 @@ state-save-returns-clause-bytes known =
       ++ known.args.ppu.now.regs
       ++ encode_all encode_layer known.args.ppu.now.layers)
     = grind joined in
-  simp (known.put_u16-10.ensures.bytes,
+  simp (known.put_u8-8.ensures.bytes,
+        known.put_u16-10.ensures.bytes,
         known.put_bool-7.ensures.bytes,
         known.put_bool-6.ensures.bytes,
         known.put_u8-7.ensures.bytes,
@@ -152,5 +153,6 @@ state-load-returns-clause-reads known =
         sym known.bool-range_over.ensures.reads,
         sym known.bool-time_over.ensures.reads,
         sym known.u16-mosaic_line.ensures.reads,
+        sym known.u8-mosaic_size.ensures.reads,
         and_then-pair)
     refl

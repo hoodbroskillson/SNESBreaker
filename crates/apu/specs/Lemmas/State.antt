@@ -81,7 +81,7 @@ pub dsp-again : (old c : Dsp) (rest : List ℕ) →
   DspValid c →
   decode_dsp old (good (encode_dsp c ++ rest)) ≡ (c, good rest)
 unfolding encode_dsp decode_dsp
-dsp-again old c rest same1 (registers1, voices1, voices1s, counter1, noise1, history1, history1s, taken1, echo_at1, echo_length1) =
+dsp-again old c rest same1 (registers1, voices1, voices1s, counter1, noise1, pitch1, dry1, dry1s, wet1, wet1s, history1, history1s, taken1, filtered1, filtered1s, feed1, feed1s, left1, echo_base1, echo_at1, echo_length1, echo_size1) =
   simp (append_assoc,
         bind-u8,
         bind-bool,
@@ -90,10 +90,18 @@ dsp-again old c rest same1 (registers1, voices1, voices1s, counter1, noise1, his
         and_then-pair,
         bind-u16 _ c.counter _ counter1,
         bind-i16 _ c.noise _ noise1,
+        bind-u16 _ c.pitch _ pitch1,
+        bind-i16s 2 _ c.dry _ dry1 dry1s,
+        bind-i16s 2 _ c.wet _ wet1 wet1s,
         bind-i16s 16 _ c.history _ history1 history1s,
         bind-below 8 _ c.taken _ taken1,
+        bind-i16s 2 _ c.filtered _ filtered1 filtered1s,
+        bind-i16s 2 _ c.feed _ feed1 feed1s,
+        bind-i16 _ c.left _ left1,
+        bind-u16 _ c.echo_base _ echo_base1,
         bind-u16 _ c.echo_at _ echo_at1,
-        bind-u16 _ c.echo_length _ echo_length1)
+        bind-u16 _ c.echo_length _ echo_length1,
+        bind-below 16 _ c.echo_size _ echo_size1)
     refl
 
 pub again : (old c : Apu) (rest : List ℕ) →
@@ -103,13 +111,14 @@ pub again : (old c : Apu) (rest : List ℕ) →
   Valid c →
   decode_apu old (good (encode_apu c ++ rest)) ≡ (record c { ram = old.ram; ipl = old.ipl }, good rest)
 unfolding encode_apu decode_apu
-again old c rest same1 same2 same3 (spc1, dsp1, to_apu1, to_cpu1, timers1, timers1s, phase1) =
+again old c rest same1 same2 same3 (spc1, dsp1, waited1, to_apu1, to_cpu1, timers1, timers1s, phase1) =
   simp (append_assoc,
         bind-u8,
         bind-bool,
         spc-again c.spc _ spc1,
         and_then-pair,
         dsp-again old.dsp c.dsp _ same1 dsp1,
+        bind-below 10 _ c.waited _ waited1,
         bind-bytes _ old.to_apu c.to_apu _ same2,
         bind-bytes _ old.to_cpu c.to_cpu _ same3,
         timers-again c.timers _ timers1 timers1s,

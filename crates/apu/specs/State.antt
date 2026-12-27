@@ -63,7 +63,8 @@ encode_voice c =
   ++ encode_u8 c.ring
   ++ encode_u16 c.block
   ++ encode_u8 c.offset
-  ++ encode_u8 c.header
+  ++ encode_u8 c.source
+  ++ encode_bool c.looping
   ++ encode_u16 c.position
   ++ encode_u8 c.delay
   ++ encode_u8 c.stage
@@ -77,7 +78,8 @@ decode_voice from =
   and_then (decode_below 12 from) λ ring_read from.
   and_then (decode_u16 from) λ block_read from.
   and_then (decode_below 9 from) λ offset_read from.
-  and_then (decode_u8 from) λ header_read from.
+  and_then (decode_u8 from) λ source_read from.
+  and_then (decode_bool from) λ looping_read from.
   and_then (decode_u16 from) λ position_read from.
   and_then (decode_below 6 from) λ delay_read from.
   and_then (decode_below 4 from) λ stage_read from.
@@ -89,7 +91,8 @@ decode_voice from =
     ring = ring_read;
     block = block_read;
     offset = offset_read;
-    header = header_read;
+    source = source_read;
+    looping = looping_read;
     position = position_read;
     delay = delay_read;
     stage = stage_read;
@@ -116,10 +119,18 @@ DspValid c =
   × (length c.voices ≡ 8) × Every VoiceValid c.voices
   × (c.counter < 2 ^ 16)
   × IsI16 c.noise
+  × (c.pitch < 2 ^ 16)
+  × (length c.dry ≡ 2) × Every IsI16 c.dry
+  × (length c.wet ≡ 2) × Every IsI16 c.wet
   × (length c.history ≡ 16) × Every IsI16 c.history
   × (c.taken < 8)
+  × (length c.filtered ≡ 2) × Every IsI16 c.filtered
+  × (length c.feed ≡ 2) × Every IsI16 c.feed
+  × IsI16 c.left
+  × (c.echo_base < 2 ^ 16)
   × (c.echo_at < 2 ^ 16)
   × (c.echo_length < 2 ^ 16)
+  × (c.echo_size < 16)
 
 unfoldable pub encode_dsp : Dsp → List ℕ
 encode_dsp c =
@@ -129,10 +140,32 @@ encode_dsp c =
   ++ encode_i16 c.noise
   ++ encode_bool c.odd
   ++ encode_u8 c.key_on
+  ++ encode_u8 c.keyed
+  ++ encode_u8 c.released
+  ++ encode_u16 c.pitch
+  ++ encode_u8 c.adsr1
+  ++ encode_u8 c.header
+  ++ encode_u8 c.byte
+  ++ encode_u8 c.end_next
+  ++ encode_u8 c.outx_next
+  ++ encode_u8 c.envx_next
+  ++ encode_u8 c.bend
+  ++ encode_u8 c.noisy
+  ++ encode_u8 c.echoing
+  ++ encode_u8 c.directory
+  ++ encode_all encode_i16 c.dry
+  ++ encode_all encode_i16 c.wet
   ++ encode_all encode_i16 c.history
   ++ encode_u8 c.taken
+  ++ encode_all encode_i16 c.filtered
+  ++ encode_all encode_i16 c.feed
+  ++ encode_i16 c.left
+  ++ encode_bool c.echo_off
+  ++ encode_u8 c.echo_page
+  ++ encode_u16 c.echo_base
   ++ encode_u16 c.echo_at
   ++ encode_u16 c.echo_length
+  ++ encode_u8 c.echo_size
 
 unfoldable pub decode_dsp : Dsp → Source → Dsp × Source
 decode_dsp old from =
@@ -142,10 +175,32 @@ decode_dsp old from =
   and_then (decode_i16 from) λ noise_read from.
   and_then (decode_bool from) λ odd_read from.
   and_then (decode_u8 from) λ key_on_read from.
+  and_then (decode_u8 from) λ keyed_read from.
+  and_then (decode_u8 from) λ released_read from.
+  and_then (decode_u16 from) λ pitch_read from.
+  and_then (decode_u8 from) λ adsr1_read from.
+  and_then (decode_u8 from) λ header_read from.
+  and_then (decode_u8 from) λ byte_read from.
+  and_then (decode_u8 from) λ end_next_read from.
+  and_then (decode_u8 from) λ outx_next_read from.
+  and_then (decode_u8 from) λ envx_next_read from.
+  and_then (decode_u8 from) λ bend_read from.
+  and_then (decode_u8 from) λ noisy_read from.
+  and_then (decode_u8 from) λ echoing_read from.
+  and_then (decode_u8 from) λ directory_read from.
+  and_then (decode_all decode_i16 2 from) λ dry_read from.
+  and_then (decode_all decode_i16 2 from) λ wet_read from.
   and_then (decode_all decode_i16 16 from) λ history_read from.
   and_then (decode_below 8 from) λ taken_read from.
+  and_then (decode_all decode_i16 2 from) λ filtered_read from.
+  and_then (decode_all decode_i16 2 from) λ feed_read from.
+  and_then (decode_i16 from) λ left_read from.
+  and_then (decode_bool from) λ echo_off_read from.
+  and_then (decode_u8 from) λ echo_page_read from.
+  and_then (decode_u16 from) λ echo_base_read from.
   and_then (decode_u16 from) λ echo_at_read from.
   and_then (decode_u16 from) λ echo_length_read from.
+  and_then (decode_below 16 from) λ echo_size_read from.
   (record {
     registers = registers_read;
     voices = voices_read;
@@ -153,10 +208,32 @@ decode_dsp old from =
     noise = noise_read;
     odd = odd_read;
     key_on = key_on_read;
+    keyed = keyed_read;
+    released = released_read;
+    pitch = pitch_read;
+    adsr1 = adsr1_read;
+    header = header_read;
+    byte = byte_read;
+    end_next = end_next_read;
+    outx_next = outx_next_read;
+    envx_next = envx_next_read;
+    bend = bend_read;
+    noisy = noisy_read;
+    echoing = echoing_read;
+    directory = directory_read;
+    dry = dry_read;
+    wet = wet_read;
     history = history_read;
     taken = taken_read;
+    filtered = filtered_read;
+    feed = feed_read;
+    left = left_read;
+    echo_off = echo_off_read;
+    echo_page = echo_page_read;
+    echo_base = echo_base_read;
     echo_at = echo_at_read;
     echo_length = echo_length_read;
+    echo_size = echo_size_read;
   }, from)
 
 -- The ranges of the fields. Those of whole words hold of every state by its type; the
@@ -165,6 +242,7 @@ abbrev pub Valid : Apu → Type 0
 Valid c =
   SpcValid c.spc
   × DspValid c.dsp
+  × (c.waited < 10)
   × (length c.to_apu ≡ 4)
   × (length c.to_cpu ≡ 4)
   × (length c.timers ≡ 3) × Every TimerValid c.timers
@@ -176,6 +254,8 @@ encode_apu c =
   ++ encode_dsp c.dsp
   ++ encode_bool c.ipl_on
   ++ encode_u8 c.dsp_at
+  ++ encode_u8 c.test
+  ++ encode_u8 c.waited
   ++ c.to_apu
   ++ c.to_cpu
   ++ encode_all encode_timer c.timers
@@ -187,6 +267,8 @@ decode_apu old from =
   and_then (decode_dsp old.dsp from) λ dsp_read from.
   and_then (decode_bool from) λ ipl_on_read from.
   and_then (decode_u8 from) λ dsp_at_read from.
+  and_then (decode_u8 from) λ test_read from.
+  and_then (decode_below 10 from) λ waited_read from.
   and_then (decode_bytes old.to_apu from) λ to_apu_read from.
   and_then (decode_bytes old.to_cpu from) λ to_cpu_read from.
   and_then (decode_timers from) λ timers_read from.
@@ -198,6 +280,8 @@ decode_apu old from =
     ipl = old.ipl;
     ipl_on = ipl_on_read;
     dsp_at = dsp_at_read;
+    test = test_read;
+    waited = waited_read;
     to_apu = to_apu_read;
     to_cpu = to_cpu_read;
     timers = timers_read;

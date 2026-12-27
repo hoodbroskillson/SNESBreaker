@@ -96,6 +96,7 @@ pub fn save(ppu: &Ppu, out: &mut Vec<u8>)
     put_bool(out, ppu.range_over);
     put_bool(out, ppu.time_over);
     put_u16(out, ppu.mosaic_line);
+    put_u8(out, ppu.mosaic_size);
 }
 
 /// Reads them back. A value out of its range is refused: `from` remembers it.
@@ -136,4 +137,5 @@ pub fn load(ppu: &mut Ppu, from: &mut Reader)
     ppu.range_over = from.bool();
     ppu.time_over = from.bool();
     ppu.mosaic_line = from.u16();
+    ppu.mosaic_size = from.u8();
 }
