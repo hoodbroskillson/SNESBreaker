@@ -1,0 +1,92 @@
+# Super Mario World (USA)
+
+The first game to be searched. Bring your own ROM: nothing of the game is in this repository.
+
+    python3 -I tools/smw/play.py BINARY ROM MOVIE       # finds a way through a level, in minutes
+    python3 -I tools/smw/addresses.py BINARY ROM MOVIE  # checks the addresses below
+    snesbreaker run ROM --movie MOVIE --frames 4301 --peek 1F2E --peek 1ECC --png map.png
+
+`tools/smw/yoshis-island-2.sbm` is a movie that `play.py` found: from power on through Yoshi's
+Island 2 and back to the map. It is a proof that the game can be played on this model, not a fast
+time: the goal is 1705 frames after the level starts.
+
+## From power on
+
+Frames after power on at which $7E0100 takes each value, in that movie. B is tapped for two frames
+in every eight from power on, so menus are answered at once.
+
+| Frame | Mode | |
+|---|---|---|
+| 87 | 01 | Nintendo presents |
+| 194 to 333 | 02-06 | the title is loaded |
+| 337 | 07 | title screen |
+| 338 | 08 | file select |
+| 345 | 0A | one or two players |
+| 484 | 14 | the message at Yoshi's house, which is a level to the game |
+| 1379 | 0E | overworld |
+| 1490 | 0F | Yoshi's Island 2 is entered |
+| 1656 | 14 | the level can be played |
+| 3361 | 14 | the goal: $1493 becomes FF |
+| 3959 | 0C | the level fades out |
+| 4060 | 0E | overworld |
+
+With no button pressed the title comes at 408 and the demo runs until 1835.
+
+These frames depend on the sound chip's own clock, because the game waits for it while music is
+sent over. With `--power-on-apu-hz 1025000` in place of 1024000 the overworld comes at 1380 and the
+level at 1644, twelve frames sooner, and this movie no longer finishes. So a movie of this game
+belongs to one PowerOn. Other contents of work RAM (`--power-on-wram 0`) or another phase of
+the sound clock (`--power-on-apu-phase 128`) made no difference to how this movie ends.
+
+## Addresses
+
+All in bank $7E. Sources: the [SMW RAM map](https://sites.google.com/site/smwrammap/) where the
+name is marked M. The larger map at SMW Central could not be read from where this was written, so
+names marked K are from general knowledge of the game and rest on the experiment alone. Every row
+was checked by `tools/smw/addresses.py` except where it says otherwise.
+
+| Address | Meaning | Seen here |
+|---|---|---|
+| 0100 | game mode (M) | the table above |
+| 0013 | frame counter (M) | one more each time the main loop runs; goes on in a pause and a death |
+| 0014 | frame counter of the play (M) | stands still in a pause and while he dies |
+| 0015, 0016 | buttons held, and newly down: B Y Select Start Up Down Left Right, where A also counts as B and X as Y (M) | as said |
+| 0017, 0018 | the same for A X L R (M) | as said |
+| 0071 | what holds the player: 0 nothing, 9 dying (M) | 9 when he walks into a Koopa |
+| 0072 | in the air: 0B rising, 24 falling (M) | as said |
+| 007B | speed to the right, signed, 1/16 dot a frame (M) | 23 hex running; 31 hex at the most |
+| 007D | speed down, signed (M) | -62 six frames into a jump |
+| 0094, 0096 | player's x and y in the level, 16 bits (M) | 16 and 352 at the start |
+| 00D1, 00D3 | the same, one frame old (M) | equal to the last frame's 0094 and 0096 |
+| 001A | camera's x, 16 bits (K) | he is always within 256 dots after it |
+| 0019 | power-up: 0 small (K) | only 0 was seen |
+| 009D | not 0 stops everything else (K) | 30 while he dies |
+| 0DBE | lives less one (K) | 4, and 3 after a death |
+| 0DBF | coins (K) | 11 at the end of the movie |
+| 0F30 | counts frames down to one unit of the clock (M) | 41 frames a unit; the map says 40 |
+| 0F31-0F33 | the clock's three digits (M) | as said |
+| 13BF | number of the level (K) | 2A for Yoshi's Island 2 |
+| 13D4 | paused (K) | 1 after Start |
+| 13D9 | on the map: 3 he stands, 4 he walks (K) | `play.py` steers by it |
+| 13E4 | run meter, up to 70 (K) | 70 when 007B is at its highest |
+| 13EF | on the ground (K) | 1 at the start; not checked in the air |
+| 1493 | counts down after the goal (M) | FF at the goal, 0 599 frames later |
+| 1EA2 + level | what is known of a level; 80 is finished (K) | 1ECC goes from 02 to 82 at frame 4061, then 8A |
+| 1F17, 1F19 | place on the map (K) | 68, 78 at Yoshi's house; 98, 88 at Yoshi's Island 2; not in the script |
+| 1F2E | exits found (K) | 0, and 1 from frame 4136 |
+
+To ask whether a level is finished, look at 1493 for the goal itself and at 1EA2 + level and 1F2E
+for the game's own record of it.
+
+## Slow frames
+
+In the movie 0013 misses a step in 37 frames of the level, all from 3864 to 3958, while the circle
+closes after the goal. At frame 3870 the main loop ends 55 lines too late, on line 18 of the next
+picture. Whether a real console is as slow there has not been compared.
+
+## The search
+
+`play.py` is a beam search. A choice is a pad held for eight frames: run, a high or a short jump, or let go
+of the direction. States where Mario dies are dropped; of the others the ten furthest to the right
+are kept, no two of them alike in place and speed. Two consoles share the work. It is not
+exhaustive and its times bound nothing.
