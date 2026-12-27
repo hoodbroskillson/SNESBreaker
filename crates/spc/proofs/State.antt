@@ -5,15 +5,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod State ⦃this_target : ThisTarget⦄ where
 
 from Rattle.codec.specs.Lemmas.RoundTrip use and_then-pair
-from Rattle.spc.specs.Lemmas.State use again
 from Rattle.spc.crate.needs use
     state-save-returns-clause-bytes-goal,
     state-load-returns-clause-reads-goal,
     state-save-returns-clause-reads_back-goal
+from Rattle.spc.specs.State use
+    decode_spc, encode_spc
+from Rattle.spc.specs.Lemmas.State use again
 from std.List use append_assoc
 from std.Path use refl, sym
 
 pub state-save-returns-clause-bytes {𝓁} : state-save-returns-clause-bytes-goal {𝓁}
+unfolding encode_spc
 state-save-returns-clause-bytes known =
   simp (known.put_u8-14.ensures.bytes,
         known.put_u8-13.ensures.bytes,
@@ -36,6 +39,7 @@ state-save-returns-clause-bytes known =
     refl
 
 pub state-load-returns-clause-reads {𝓁} : state-load-returns-clause-reads-goal {𝓁}
+unfolding decode_spc
 state-load-returns-clause-reads known =
   simp (known.end-spc,
         sym known.u8-a.ensures.reads,

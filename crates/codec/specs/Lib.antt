@@ -13,6 +13,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌, ◌%◌, ◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.codec.types use Reader
 from Rattle.core.specs.Numbers.Int use signed, unsigned
+from RattleIntegers.Integer use neg_ℤ, pos, ◌≤ℤ◌
 from RattleGenerated.Prelude use ℤ
 from native.Bool use eqb, leb, ltb
 from native.List use drop, length, take
@@ -44,6 +45,18 @@ encode_i16 v = little_endian 2 (unsigned 16 v)
 abbrev pub encode_all : {A : Type 0} → (A → List ℕ) → List A → List ℕ
 encode_all _ [] = []
 encode_all each (item ∷ items) = each item ++ encode_all each items
+
+-- ---- Ranges: what a type of the program says of its values ----
+
+abbrev pub IsU16 : ℕ → Type 0
+IsU16 v = v < 2 ^ 16
+
+abbrev pub IsI16 : ℤ → Type 0
+IsI16 v = (neg_ℤ (pos 32768) ≤ℤ v) × (v ≤ℤ pos 32767)
+
+abbrev pub Every : {A : Type 0} → (A → Type 0) → List A → Type 0
+Every _ [] = Unit {0}
+Every P (x ∷ xs) = P x × Every P xs
 
 -- ---- Sources ----
 

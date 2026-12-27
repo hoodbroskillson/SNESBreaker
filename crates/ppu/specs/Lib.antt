@@ -1,0 +1,7 @@
+-- What the savestate's bytes mean. The theorems are in Lemmas.
+pub mod State
+pub mod Lemmas
+
+pub from State use
+    LayerValid, MatrixValid, Valid, decode_layer, decode_layers, decode_matrix, decode_ppu,
+    encode_layer, encode_matrix, encode_ppu

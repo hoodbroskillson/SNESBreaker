@@ -8,8 +8,7 @@ use codec::{Reader, put_bool, put_u16, put_u8};
 ghost { from Rattle.codec.specs use view as source };
 ghost { from Rattle.codec.specs.Lemmas.RoundTrip use good };
 
-/// Appends the state's bytes. Reading them gives back the same state, whatever follows them, and
-/// no other state has the same bytes: both hold of every state, with no condition.
+/// Appends the state's bytes.
 pub fn save(spc: &Spc, out: &mut Vec<u8>)
     ensures bytes { out.new ≡ out.old ++ specs.encode_spc spc.now }
     ensures reads_back {

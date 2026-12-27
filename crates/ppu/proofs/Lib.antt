@@ -1,4 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod State
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
+pub from Rattle.ppu.crate.proofs.State use
+    state-load-returns-clause-reads, state-load_layer-returns-clause-reads,
+    state-load_matrix-returns-clause-reads, state-save-returns-clause-bytes,
+    state-save_layer-returns-clause-bytes, state-save_matrix-returns-clause-bytes
+
+-- With these the loops that write a list go through by themselves.
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
