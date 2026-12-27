@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "apu",
+    deps = ["//crates/codec", "//crates/spc", "@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)

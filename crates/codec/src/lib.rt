@@ -132,7 +132,8 @@ impl Bytes {
 
     pub fn load(&mut self, from: &mut Reader) {
         for i in 0..self.data.len() {
-            self.data[i] = from.u8();
+            let value = from.u8();
+            self.set(i, value);
         }
     }
 }
