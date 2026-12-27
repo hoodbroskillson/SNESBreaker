@@ -74,6 +74,15 @@ class Mario:
                 self.meter // 32, bool(self.in_air))
 
 
+def survives(console, mario):
+    """The end of the level can be set in the frames in which Mario falls into the lava, and then it does
+    not count. So this lets go of all buttons and says whether he leaves the level alive."""
+    last = console.frames + 3000
+    while mario.mode == LEVEL and not mario.lost() and console.frames < last:
+        mario = Mario(console.step(0))
+    return mario.mode != LEVEL and not mario.lost()
+
+
 def tap(console, mode):
     """Taps B until the game is in this mode."""
     last = console.frames + 3000
@@ -245,10 +254,10 @@ def search(consoles, beam, hold_for, folder, way):
                 made.append(guide)
             if not made:
                 raise SystemExit("every state was lost")
-            won = [state for state in made if state.mario.ended]
-            if won:
-                # Whichever counts down furthest got there first.
-                return min(won, key=lambda s: s.mario.ended).pads
+            # Whichever counts down furthest got there first.
+            for state in sorted((s for s in made if s.mario.ended), key=lambda s: s.mario.ended):
+                if survives(consoles[0], Mario(consoles[0].load_file(state.path))):
+                    return state.pads
             here = choose(made, beam)
             if way and guide not in here:
                 here.append(guide)

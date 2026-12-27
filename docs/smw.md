@@ -114,17 +114,23 @@ of the level that he has been in, goes back to them again and again, and presses
 | Yoshi's Island 2 | `play.py --beam 40 --hold 6` | 1635 |
 | Yoshi's Island 3 | `explore.py`, two runs of two to three minutes | 3234, 3156 |
 | Yoshi's Island 3 | `play.py --along` the second of these, `--beam 40`, 324 s | 2056 |
-| Yoshi's Island 4 | `explore.py`, about a minute and a half | 2262 |
-| Iggy's Castle, with the fight | `explore.py`, some minutes | 4002 |
+| Yoshi's Island 3 | `play.py --along` that one | 1904 |
+| Yoshi's Island 4 | `explore.py`, two runs | 2874, 2064 |
+| Yoshi's Island 4 | `play.py --along` the second, `--beam 36`, 251 s | 1654 |
+| Iggy's Castle, with the fight | `explore.py`, two runs of up to seven minutes | 3948, 3582 |
 
-`tools/smw/first-world.sbm` is all of it in one movie of 17245 frames: from power on, by way of Yoshi's
+`tools/smw/first-world.sbm` is all of it in one movie of 16061 frames: from power on, by way of Yoshi's
 Island 2, 3 and 4 and Iggy's Castle, to the map beyond, with 7E1F2E (exits found) at 4. In front of a boss
 the explorer also tells places apart by the block on which the boss stands. Without that it won the fight
 once in three runs; with it, three times in three from the same state, in 5 to 30 seconds.
-Threads share the explorer's
-work, so two runs with one seed differ; the movies do not.
+Threads share the explorer's work, so two runs with one seed differ; the movies do not.
 
 With `--along`, the followed movie's own state is always among those kept. That matters: in Yoshi's Island
 4 the search alone gathered in the water and never got out, however wide it was. Now the movie passes it
 there and it goes on from the movie, so the outcome is never slower than what it began with. That took a
-way of 1878 frames through this level to 1494 in 230 s.
+way of 1878 frames through this level to 1494 in 230 s, in a run that came to it at another moment than the
+movie here does.
+
+A goal counts only if Mario, with all buttons let go, then leaves the level alive. Without that check the
+search followed the castle's movie to a win in 3584 frames in which he beat Iggy and fell into the lava:
+the game marks the end of the level, takes a life, and does not count the castle.

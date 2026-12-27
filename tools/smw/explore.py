@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import A, B, DOWN, LEFT, RIGHT, UP, Y, Console
-from play import WATCHED, Mario, after, finish, hold, menus
+from play import WATCHED, Mario, after, finish, hold, menus, survives
 
 STEP = 6          # frames between two looks at where he is
 SOON = 10         # looks: who dies within this many was as good as dead
@@ -92,7 +92,7 @@ class Explorer:
                 left -= 1
                 mario, played = hold(console, [pad] * STEP)
                 pads = pads + played
-                if mario.ended and not mario.lost():
+                if mario.ended and not mario.lost() and survives(console, mario):
                     self.found = pads
                 if mario.lost() and look < SOON:
                     place.deaths += 1
