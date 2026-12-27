@@ -1,0 +1,134 @@
+//! The beam search: at each depth only the states with the best scores are kept.
+//!
+//! What it finds is an input that works, so an upper bound. It says nothing about shorter inputs,
+//! and nothing at all when it finds none. It has no way to give a `Verdict`.
+#![dialect(Rust)]
+
+use crate::beam::{Order, best_score, select};
+use crate::frame::frame;
+use crate::rules::{Class, Place, classify, score};
+use crate::store::{Kept, Store};
+use crate::tree::SearchTree;
+use crate::{Query, bfs::Layer};
+use snes::{Input, Output, Snes};
+
+#[derive(Clone, Copy)]
+struct Kid {
+    /// Its number in the layer's store, and in the tree.
+    state: usize,
+    node: usize,
+}
+
+pub struct Beam {
+    snes: Snes,
+    out: Output,
+    pub query: Query,
+    scores: Vec<Place>,
+    order: Order,
+    width: usize,
+    store: Store,
+    kept: Vec<Kid>,
+    tree: SearchTree,
+    depth: u64,
+    pub best: u64,
+    /// An input that reached the goal, once there is one.
+    pub found: Option<Vec<u16>>,
+    /// A limit was met or a state could not be kept.
+    pub stopped: bool,
+}
+
+impl Beam {
+    /// The start must be live.
+    pub fn new(snes: Snes, query: Query, scores: Vec<Place>, order: Order, width: usize) -> Beam {
+        let mut store = Store::new();
+        let kept = store.put(&snes::state::save(&snes));
+        Beam {
+            snes,
+            out: Output::new(false),
+            query,
+            scores,
+            order,
+            width,
+            store,
+            kept: vec![Kid { state: 0, node: 0 }],
+            tree: SearchTree::new(),
+            depth: 0,
+            best: 0,
+            found: None,
+            stopped: kept != Kept::New(0),
+        }
+    }
+
+    pub fn going(&self) -> bool {
+        self.found.is_none() && !self.stopped && self.depth < self.query.depth && !self.kept.is_empty()
+    }
+
+    pub fn weight(&self) -> usize {
+        self.store.weight().saturating_add(self.tree.len().saturating_mul(16))
+    }
+
+    pub fn kept(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn layer(&mut self) -> Layer {
+        self.depth = self.depth.saturating_add(1);
+        let mut sum = Layer { depth: self.depth, states: 0, frames: 0, known: 0, avoided: 0 };
+        let mut next = Store::new();
+        let mut kids: Vec<Kid> = Vec::new();
+        let mut scores: Vec<u64> = Vec::new();
+        let parents = self.kept.clone();
+        for i in 0..parents.len() {
+            let parent = parents[i];
+            let bytes = self.store.get(parent.state);
+            for j in 0..self.query.moves.len() {
+                if self.found.is_none() && !self.stopped {
+                    self.step(&bytes, parent.node, j, &mut next, &mut kids, &mut scores, &mut sum);
+                }
+            }
+        }
+        sum.states = kids.len();
+        self.best = best_score(&scores, self.order).unwrap_or(0);
+        let chosen = select(&scores, self.width, self.order);
+        let mut kept: Vec<Kid> = Vec::with_capacity(chosen.len());
+        for i in 0..chosen.len() {
+            if chosen[i] < kids.len() {
+                kept.push(kids[chosen[i]]);
+            }
+        }
+        self.kept = kept;
+        self.store = next;
+        sum
+    }
+
+    fn step(
+        &mut self, bytes: &[u8], parent: usize, j: usize, next: &mut Store, kids: &mut Vec<Kid>,
+        scores: &mut Vec<u64>, sum: &mut Layer,
+    ) {
+        let pad = if j < self.query.moves.len() { self.query.moves[j] } else { 0 };
+        let input = Input { pads: [pad, 0], reset: false };
+        if !snes::state::load(&mut self.snes, bytes) || !frame(&mut self.snes, &input, &mut self.out) {
+            self.stopped = true;
+            return;
+        }
+        sum.frames = sum.frames.saturating_add(1);
+        match classify(&self.snes.wram, &self.query.goals, &self.query.avoids) {
+            Class::Avoid => sum.avoided = sum.avoided.saturating_add(1),
+            Class::Win => {
+                let last = self.tree.push(parent, pad);
+                self.found = Some(self.tree.path(last));
+            }
+            Class::Live => match next.put(&snes::state::save(&self.snes)) {
+                Kept::Old(_) => sum.known = sum.known.saturating_add(1),
+                Kept::New(state) => {
+                    kids.push(Kid { state, node: self.tree.push(parent, pad) });
+                    scores.push(score(&self.snes.wram, &self.scores));
+                    if kids.len() >= self.query.max_states {
+                        self.stopped = true;
+                    }
+                }
+                Kept::Failed => self.stopped = true,
+            },
+        }
+    }
+}

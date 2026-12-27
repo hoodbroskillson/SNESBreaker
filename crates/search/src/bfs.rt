@@ -1,0 +1,199 @@
+//! The exact search, one layer at a time: the states first reached at depth d, in the order found.
+#![dialect(Rust)]
+
+use crate::check;
+use crate::frame::frame;
+use crate::rules::{Class, classify};
+use crate::store::{Kept, Store};
+use crate::tree::SearchTree;
+use crate::{End, Query, Row, Verdict};
+use snes::{Input, Output, Snes};
+
+/// What one layer came to, for the host to print.
+#[derive(Clone, Copy)]
+pub struct Layer {
+    pub depth: u64,
+    /// States that no shorter input reached, neither won nor to be avoided.
+    pub states: usize,
+    /// Frames played.
+    pub frames: usize,
+    /// Of these, how many led to a state already known, and how many to one to be avoided.
+    pub known: usize,
+    pub avoided: usize,
+}
+
+pub struct Search {
+    /// The console that every frame is played on. It is loaded anew each time.
+    snes: Snes,
+    out: Output,
+    pub query: Query,
+    /// State n of the store, row n of the record and node n of the tree are the same state.
+    store: Store,
+    rows: Vec<Row>,
+    tree: SearchTree,
+    /// The states of the last layer are those from here to the end.
+    first: usize,
+    depth: u64,
+    /// What the search believes. Only `check::certify` can make it an answer.
+    claim: Option<Verdict>,
+    root: Class,
+}
+
+/// Numbers of moves to the buttons that they stand for.
+fn spell(moves: &[u16], path: &[u16]) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::with_capacity(path.len());
+    for i in 0..path.len() {
+        let j = path[i] as usize;
+        out.push(if j < moves.len() { moves[j] } else { 0 });
+    }
+    out
+}
+
+impl Search {
+    /// Starts from the console as it is now, which should be at the end of a frame.
+    pub fn new(snes: Snes, query: Query) -> Search {
+        let root = classify(&snes.wram, &query.goals, &query.avoids);
+        let mut store = Store::new();
+        let kept = store.put(&snes::state::save(&snes));
+        let claim = match (root, kept) {
+            (Class::Live, Kept::New(0)) => {
+                // Moves are numbered in 16 bits.
+                if query.moves.len() > 0xFFFF { Some(Verdict::Broken) } else { None }
+            }
+            (Class::Live, _) => Some(Verdict::Broken),
+            _ => Some(Verdict::Never),
+        };
+        Search {
+            snes,
+            out: Output::new(false),
+            query,
+            store,
+            rows: vec![Row { depth: 0, edges: Vec::new() }],
+            tree: SearchTree::new(),
+            first: 0,
+            depth: 0,
+            claim,
+            root,
+        }
+    }
+
+    /// Whether there is another layer to search.
+    pub fn going(&self) -> bool {
+        self.claim.is_none() && self.depth < self.query.depth
+    }
+
+    pub fn states(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn weight(&self) -> usize {
+        let edges = self.rows.len().saturating_mul(self.query.moves.len()).saturating_mul(16);
+        self.store.weight().saturating_add(edges)
+    }
+
+    /// Whether the start itself was won or to be avoided.
+    pub fn root(&self) -> Class {
+        self.root
+    }
+
+    /// Searches the next layer.
+    pub fn layer(&mut self) -> Layer {
+        let from = self.first;
+        let to = self.rows.len();
+        self.first = to;
+        self.depth = self.depth.saturating_add(1);
+        let mut sum = Layer { depth: self.depth, states: 0, frames: 0, known: 0, avoided: 0 };
+        for id in from..to {
+            if self.claim.is_none() {
+                self.expand(id, &mut sum);
+            }
+        }
+        sum.states = self.rows.len().saturating_sub(to);
+        if self.claim.is_none() && sum.states == 0 {
+            self.claim = Some(Verdict::Never);
+        }
+        sum
+    }
+
+    /// Tries every move from one state.
+    fn expand(&mut self, id: usize, sum: &mut Layer) {
+        let bytes = self.store.get(id);
+        for j in 0..self.query.moves.len() {
+            if self.claim.is_some() {
+                return;
+            }
+            let Some(end) = self.step(&bytes, id, j, sum) else {
+                return;
+            };
+            if id < self.rows.len() {
+                self.rows[id].edges.push(end);
+            }
+            if let End::Hit = end {
+                let last = self.tree.push(id, j as u16);
+                self.claim = Some(Verdict::Found(self.tree.path(last)));
+            }
+        }
+    }
+
+    /// Plays one frame from the state that `bytes` holds. None if the search has to stop.
+    fn step(&mut self, bytes: &[u8], id: usize, j: usize, sum: &mut Layer) -> Option<End> {
+        let pad = if j < self.query.moves.len() { self.query.moves[j] } else { 0 };
+        let input = Input { pads: [pad, 0], reset: false };
+        if !snes::state::load(&mut self.snes, bytes) || !frame(&mut self.snes, &input, &mut self.out) {
+            self.claim = Some(Verdict::Broken);
+            return None;
+        }
+        sum.frames = sum.frames.saturating_add(1);
+        match classify(&self.snes.wram, &self.query.goals, &self.query.avoids) {
+            Class::Avoid => {
+                sum.avoided = sum.avoided.saturating_add(1);
+                Some(End::Cut)
+            }
+            Class::Win => Some(End::Hit),
+            Class::Live => self.keep(id, j, sum),
+        }
+    }
+
+    /// Names the state that a frame led to.
+    fn keep(&mut self, parent: usize, j: usize, sum: &mut Layer) -> Option<End> {
+        match self.store.put(&snes::state::save(&self.snes)) {
+            Kept::Old(id) => {
+                sum.known = sum.known.saturating_add(1);
+                Some(End::Next(id))
+            }
+            Kept::New(id) => {
+                if id != self.rows.len() || id != self.tree.push(parent, j as u16) {
+                    self.claim = Some(Verdict::Broken);
+                    return None;
+                }
+                if id >= self.query.max_states {
+                    self.claim = Some(Verdict::GaveUp(self.depth.saturating_sub(1)));
+                    return None;
+                }
+                self.rows.push(Row { depth: self.depth, edges: Vec::new() });
+                Some(End::Next(id))
+            }
+            Kept::Failed => {
+                self.claim = Some(Verdict::Broken);
+                None
+            }
+        }
+    }
+
+    /// The answer, after the checker has read the record.
+    pub fn verdict(&self) -> Verdict {
+        match self.root {
+            Class::Win => return Verdict::Found(Vec::new()),
+            Class::Avoid => return Verdict::Never,
+            Class::Live => {}
+        }
+        let claim = match &self.claim {
+            Some(v) => v.clone(),
+            None => Verdict::NotWithin,
+        };
+        match check::certify(&self.rows, self.query.moves.len(), self.query.depth, claim) {
+            Verdict::Found(path) => Verdict::Found(spell(&self.query.moves, &path)),
+            other => other,
+        }
+    }
+}

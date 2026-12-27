@@ -1,0 +1,106 @@
+-- From a checked record to a statement about every input.
+-- The induction follows crates/exact/proofs/Soundness.antt of RATNes (MIT, Copyright (c) 2026
+-- Mikola Lysenko). Here a state may be met again at any later depth, not only in its own layer.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.search.specs.Game use Answer, Effect, Faithful, Game, Reaches
+from Rattle.search.specs.Graph use Arc, Checked, Closed, Complete, Safe, Target, Walk, Whole
+from Rattle.search.types use End, Row, Verdict, rules-Class as Class
+from RattleGenerated.Prelude use List, [], Some, length, refl, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.Path use subst, sym, ◌∙◌
+
+in-range : {A : Type 0} (xs : List A) (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x → i < length xs
+in-range [] _ _ eq = absurd (grind only eq)
+in-range (_ ∷ _) zero _ _ = omega
+in-range (_ ∷ xs) (suc i) x eq = omega only (in-range xs i x eq)
+
+admitted : (g : Game) (n : ℕ) (s : g.State) (ps : List ℕ) →
+    Reaches g n s ps → ¬ (g.class s ≡ Class.Avoid)
+admitted g n s [] win = λ cut. absurd (grind only (win, cut))
+admitted g n s (_ ∷ _) win = win.0
+
+-- The states that an input passes through, as long as each is live, are all on record, no deeper
+-- than the input is long.
+continue-at : (g : Game) (node : ℕ → g.State) (rows : List Row) (s : g.State) (d : ℕ) (to : End) →
+    Safe rows d to → Effect g node s to → ¬ (g.class s ≡ Class.Avoid) →
+    (k : ℕ) × Target rows k d × (s ≡ node k) × (g.class s ≡ Class.Live)
+continue-at g node rows s d End.Cut _ cut ok = absurd (ok cut)
+continue-at g node rows s d End.Hit bad _ _ = absurd bad
+continue-at g node rows s d (End.Next k) target live _ = (k, target, live.1, live.0)
+
+-- One step along an input from a complete state.
+advance : (g : Game) (n : ℕ) (node : ℕ → g.State) (rows : List Row) → Faithful g n rows node →
+    (i : ℕ) (r : Row) → get_elem? rows i ≡ Some r → Complete rows r n →
+    (s : g.State) → s ≡ node i → (p : ℕ) (ps : List ℕ) → p < n → Reaches g n (g.step s p) ps →
+    (k : ℕ) × Target rows k (r.depth + 1) × (g.step s p ≡ node k) × (g.class (g.step s p) ≡ Class.Live)
+advance g n node rows true-record i r at all s here p ps lt win =
+    let edge = all p lt in
+    let eff = true-record.1 i p edge.0 (r, at, lt, edge.1) in
+    let eff' = subst (λ x. Effect g node (g.step x p) edge.0) (sym here) eff in
+    continue-at g node rows (g.step s p) (r.depth + 1) edge.0 edge.2 eff' (admitted g n (g.step s p) ps win)
+
+exclude : (g : Game) (n d : ℕ) (node : ℕ → g.State) (rows : List Row) →
+    Faithful g n rows node → Closed rows n d →
+    (ps : List ℕ) (s : g.State) (i depth : ℕ) → depth + length ps ≤ d → Target rows i depth →
+    s ≡ node i → g.class s ≡ Class.Live → ¬ Reaches g n s ps
+exclude g n d node rows ok closed [] s i depth fits at here live win = absurd (grind only (live, win))
+exclude g n d node rows ok closed (p ∷ ps) s i depth fits at here live win =
+    let r = at.0 in
+    let all = closed.1 i r (in-range rows i r at.1) at.1 (omega only (at.2, fits)) in
+    let next = advance g n node rows ok i r at.1 all s here p ps win.1 win.2 in
+    exclude g n d node rows ok closed ps (g.step s p) next.0 (r.depth + 1)
+        (omega only (at.2, fits)) next.1 next.2 next.3 win.2
+
+never : (g : Game) (n : ℕ) (node : ℕ → g.State) (rows : List Row) →
+    Faithful g n rows node → Whole rows n →
+    (ps : List ℕ) (s : g.State) (i depth : ℕ) → Target rows i depth →
+    s ≡ node i → g.class s ≡ Class.Live → ¬ Reaches g n s ps
+never g n node rows ok all [] s i depth at here live win = absurd (grind only (live, win))
+never g n node rows ok all (p ∷ ps) s i depth at here live win =
+    let r = at.0 in
+    let full = all.1 i r (in-range rows i r at.1) at.1 in
+    let next = advance g n node rows ok i r at.1 full s here p ps win.1 win.2 in
+    never g n node rows ok all ps (g.step s p) next.0 (r.depth + 1) next.1 next.2 next.3 win.2
+
+finish : (g : Game) (n : ℕ) (node : ℕ → g.State) (rows : List Row) (s : g.State)
+    (ps : List ℕ) (to : End) → Effect g node s to →
+    (elim to [
+       End.Cut ↦ ⊥
+     | End.Hit ↦ ps ≡ []
+     | End.Next k ↦ Walk rows n k ps
+     ]) →
+    ((k : ℕ) → s ≡ node k → g.class s ≡ Class.Live → Walk rows n k ps → Reaches g n s ps) →
+    Reaches g n s ps
+finish g n node rows s ps End.Cut _ bad _ = absurd bad
+finish g n node rows s ps End.Hit won last _ = subst (Reaches g n s) (sym last) won
+finish g n node rows s ps (End.Next k) live rest more = more k live.1 live.0 rest
+
+realize : (g : Game) (n : ℕ) (node : ℕ → g.State) (rows : List Row) → Faithful g n rows node →
+    (ps : List ℕ) (s : g.State) (i : ℕ) → s ≡ node i → g.class s ≡ Class.Live →
+    Walk rows n i ps → Reaches g n s ps
+realize g n node rows ok [] s i _ _ bad = absurd bad
+realize g n node rows ok (p ∷ ps) s i here live walk =
+    let eff = subst (λ x. Effect g node (g.step x p) walk.0) (sym here) (ok.1 i p walk.0 walk.1) in
+    ((λ cut. absurd (grind only (live, cut))), walk.1.2,
+     finish g n node rows (g.step s p) ps walk.0 eff walk.2 (realize g n node rows ok ps (g.step s p)))
+
+walk-positive : (rows : List Row) (n i : ℕ) (ps : List ℕ) → Walk rows n i ps → 0 < length ps
+walk-positive rows n i [] bad = absurd bad
+walk-positive rows n i (_ ∷ _) _ = omega
+
+-- The theorem. `Checked` is what `certify` ensures of its result.
+pub sound : (g : Game) (moves depth : ℕ) (node : ℕ → g.State) (rows : List Row) (v : Verdict) →
+    Faithful g moves rows node → Checked rows moves depth v → Answer g moves depth (node 0) v
+sound g n d node rows (Verdict.Found path) ok check =
+    let some-move = walk-positive rows n 0 path check.0 in
+    (realize g n node rows ok path (node 0) 0 refl ok.0 check.0,
+     λ ps lt. exclude g n (length path - 1) node rows ok check.1 ps (node 0) 0 0
+        (omega only (lt, some-move)) check.1.0 refl ok.0)
+sound g n d node rows Verdict.NotWithin ok check =
+    λ ps le. exclude g n d node rows ok check ps (node 0) 0 0 (omega only le) check.0 refl ok.0
+sound g n d node rows Verdict.Never ok check =
+    λ ps. never g n node rows ok check ps (node 0) 0 0 check.0 refl ok.0
+sound g n d node rows (Verdict.GaveUp b) ok check =
+    λ ps le. exclude g n b node rows ok check ps (node 0) 0 0 (omega only le) check.0 refl ok.0
+sound g n d node rows Verdict.Broken ok check = check

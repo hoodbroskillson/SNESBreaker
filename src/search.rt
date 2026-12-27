@@ -1,0 +1,375 @@
+//! `snesbreaker search`: looks for the shortest input that reaches a goal. See docs/search.md.
+#![dialect(Rust)]
+
+use crate::run::{self, Options};
+use crate::{movie, number, print, say};
+use search::beam::Order;
+use search::bfs::{Layer, Search};
+use search::frame::frame;
+use search::rules::{Class, Cond, Op, Place, classify};
+use search::wide::Beam;
+use search::{Query, Verdict};
+use snes::{Input, Output, Snes};
+use std::process::ExitCode;
+
+pub const USAGE: &str = "       snesbreaker search ROM [--load-state FILE] [--start-movie FILE] [--start-frames N]
+           --buttons SET[,SET]... --goal COND... [--avoid COND]... --max-depth N [--max-states N]
+           [--write-movie FILE] [--beam N --score PLACE[,PLACE]... [--score-min]]
+           [--region ntsc|pal] [--ipl FILE] [--power-on-... N]
+         SET is `-` or buttons joined by `+`: b y select start up down left right a x l r
+         PLACE is a WRAM address, as 0100 or 7E0100, then .w or .l for two or three bytes, then &MASK
+         COND is PLACE, one of == != < <= > >=, and a number. All these numbers are hexadecimal.
+";
+
+const NAMES: [&str; 12] = ["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r"];
+
+struct Job {
+    options: Options,
+    movie: String,
+    /// How much of the movie to play first; all of it if not told.
+    frames: Option<u64>,
+    query: Query,
+    beam: usize,
+    scores: Vec<Place>,
+    least: bool,
+    write: String,
+}
+
+fn buttons(text: &str) -> Option<u16> {
+    if text == "-" {
+        return Some(0);
+    }
+    let mut pad: u16 = 0;
+    for word in text.split('+') {
+        let at = NAMES.iter().position(|n| *n == word)?;
+        pad = pad | (0x8000 >> (at as u16));
+    }
+    Some(pad)
+}
+
+fn place(text: &str) -> Option<Place> {
+    let (head, mask) = match text.split_once('&') {
+        Some((h, m)) => (h, number(m, 16)?),
+        None => (text, 0xFFFFFF),
+    };
+    let (address, size) = match head.split_once('.') {
+        None => (head, 1),
+        Some((h, "b")) => (h, 1),
+        Some((h, "w")) => (h, 2),
+        Some((h, "l")) => (h, 3),
+        Some(_) => return None,
+    };
+    let mut at = number(address, 16)?;
+    if at >= 0x7E0000 {
+        at -= 0x7E0000;
+    }
+    if at + size > 0x20000 || mask > 0xFFFFFF {
+        return None;
+    }
+    Some(Place { at: at as u32, size: size as u8, mask: mask as u32 })
+}
+
+fn condition(text: &str) -> Option<Cond> {
+    // Two-letter signs first, since `<` is also the start of `<=`.
+    let signs = [("==", Op::Eq), ("!=", Op::Ne), ("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)];
+    for (sign, op) in signs {
+        if let Some((left, right)) = text.split_once(sign) {
+            let place = place(left)?;
+            let value = number(right, 16)?;
+            // A number that the place cannot hold is a mistake, not a condition.
+            if value >= 1 << (place.size as u64 * 8) {
+                return None;
+            }
+            return Some(Cond { place, op, value: value as u32 });
+        }
+    }
+    None
+}
+
+impl Job {
+    fn new() -> Job {
+        let query = Query { moves: Vec::new(), goals: Vec::new(), avoids: Vec::new(), depth: 0, max_states: 20000 };
+        Job {
+            options: Options::new(),
+            movie: String::new(),
+            frames: None,
+            query,
+            beam: 0,
+            scores: Vec::new(),
+            least: false,
+            write: String::new(),
+        }
+    }
+
+    fn set(&mut self, name: &str, value: &str) -> Option<()> {
+        match name {
+            "--start-movie" => self.movie = String::from(value),
+            "--start-frames" => self.frames = Some(number(value, 10)?),
+            "--buttons" => {
+                for word in value.split(',') {
+                    let pad = buttons(word)?;
+                    if !self.query.moves.contains(&pad) {
+                        self.query.moves.push(pad);
+                    }
+                }
+            }
+            "--goal" => self.query.goals.push(condition(value)?),
+            "--avoid" => self.query.avoids.push(condition(value)?),
+            "--max-depth" => self.query.depth = number(value, 10)?,
+            "--max-states" => self.query.max_states = number(value, 10)? as usize,
+            "--write-movie" => self.write = String::from(value),
+            "--beam" => self.beam = number(value, 10)? as usize,
+            "--score" => {
+                for word in value.split(',') {
+                    self.scores.push(place(word)?);
+                }
+            }
+            "--load-state" | "--region" | "--ipl" => return self.console(name, value),
+            _ if name.starts_with("--power-on-") => return self.console(name, value),
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn console(&mut self, name: &str, value: &str) -> Option<()> {
+        if self.options.set(name, value) { Some(()) } else { None }
+    }
+
+    fn whole(&self) -> bool {
+        let q = &self.query;
+        let mut bytes = 0;
+        for i in 0..self.scores.len() {
+            bytes += self.scores[i].size as usize;
+        }
+        !self.options.rom.is_empty() && !q.moves.is_empty() && q.moves.len() <= 4096 && !q.goals.is_empty()
+            && q.depth > 0 && q.max_states > 0 && bytes <= 8 && (self.beam > 0) == (bytes > 0)
+            && (self.beam > 0 || !self.least)
+    }
+}
+
+fn parse(args: &[String]) -> Option<Job> {
+    let mut job = Job::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--score-min" {
+            job.least = true;
+        } else if args[i].starts_with("--") {
+            if i + 1 >= args.len() || job.set(&args[i], &args[i + 1]).is_none() {
+                say(&format!("snesbreaker: {} is not an option, or its value is bad\n", args[i]));
+                return None;
+            }
+            i += 1;
+        } else if job.options.rom.is_empty() {
+            job.options.rom = args[i].clone();
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    if job.whole() { Some(job) } else { None }
+}
+
+fn word(pad: u16) -> String {
+    let mut text = String::new();
+    for i in 0..12 {
+        if (pad & (0x8000 >> i)) != 0 {
+            if !text.is_empty() {
+                text.push_str("+");
+            }
+            text.push_str(NAMES[i as usize]);
+        }
+    }
+    if text.is_empty() { String::from("-") } else { text }
+}
+
+fn words(path: &[u16]) -> String {
+    let mut text = String::new();
+    for i in 0..path.len() {
+        if i > 0 {
+            text.push_str(",");
+        }
+        text.push_str(&word(path[i]));
+    }
+    text
+}
+
+/// The inputs to play before the search begins.
+fn opening(job: &Job) -> Option<Vec<Input>> {
+    let mut inputs: Vec<Input> = Vec::new();
+    if !job.movie.is_empty() {
+        match movie::parse(&run::read(&job.movie)?) {
+            Some(found) => inputs = found,
+            None => {
+                say("snesbreaker: this movie is damaged\n");
+                return None;
+            }
+        }
+    }
+    if let Some(n) = job.frames {
+        inputs.truncate(n as usize);
+        while (inputs.len() as u64) < n {
+            inputs.push(Input { pads: [0; 2], reset: false });
+        }
+    }
+    Some(inputs)
+}
+
+/// The console after those inputs. False from `frame` cannot happen unless the model is wrong.
+fn begin(job: &Job, inputs: &[Input]) -> Option<Snes> {
+    let mut snes = run::console(&job.options)?;
+    let mut out = Output::new(false);
+    for i in 0..inputs.len() {
+        if !frame(&mut snes, &inputs[i], &mut out) {
+            say("snesbreaker: a frame of the opening never ended\n");
+            return None;
+        }
+    }
+    Some(snes)
+}
+
+/// Plays everything again from the beginning, on a console that no savestate was loaded into but
+/// the one that the user gave.
+fn replays(job: &Job, inputs: &[Input], path: &[u16]) -> bool {
+    let Some(mut snes) = begin(job, inputs) else {
+        return false;
+    };
+    let mut out = Output::new(false);
+    for i in 0..path.len() {
+        if classify(&snes.wram, &job.query.goals, &job.query.avoids) != Class::Live {
+            return false;
+        }
+        if !frame(&mut snes, &Input { pads: [path[i], 0], reset: false }, &mut out) {
+            return false;
+        }
+    }
+    classify(&snes.wram, &job.query.goals, &job.query.avoids) == Class::Win
+}
+
+fn write(job: &Job, inputs: &[Input], path: &[u16]) -> bool {
+    if job.write.is_empty() {
+        return true;
+    }
+    let mut all: Vec<Input> = inputs.to_vec();
+    for i in 0..path.len() {
+        all.push(Input { pads: [path[i], 0], reset: false });
+    }
+    if std::fs::write(&job.write, movie::write(&all).as_bytes()).is_err() {
+        say(&format!("snesbreaker: cannot write {}\n", job.write));
+        return false;
+    }
+    true
+}
+
+fn row(sum: &Layer, more: &str, weight: usize) {
+    print(&format!(
+        "depth {} states {}{} frames {} known {} avoided {} memory {} KiB\n",
+        sum.depth, sum.states, more, sum.frames, sum.known, sum.avoided, weight / 1024
+    ));
+}
+
+fn exact(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
+    let depth = query.depth;
+    let mut search = Search::new(snes, query);
+    while search.going() {
+        let sum = search.layer();
+        row(&sum, "", search.weight());
+    }
+    let kept = "that keeps clear of what is to be avoided";
+    match search.verdict() {
+        Verdict::Found(path) => {
+            if !replays(job, inputs, &path) {
+                print("no answer: the input found does not work when played from the beginning\n");
+                return 3;
+            }
+            print(&format!("found depth {} moves {}\n", path.len(), words(&path)));
+            if path.is_empty() {
+                print("The start itself is at the goal.\n");
+            } else {
+                print(&format!("From this start, no input of these button sets {} is shorter.\n", kept));
+            }
+            if write(job, inputs, &path) { 0 } else { 3 }
+        }
+        Verdict::NotWithin => {
+            print(&format!("none within depth {}\n", depth));
+            print(&format!(
+                "From this start, no input of these button sets {} gets there in {} frames or less.\n",
+                kept, depth
+            ));
+            1
+        }
+        Verdict::Never => {
+            print("none of any length\n");
+            if search.root() == Class::Avoid {
+                print("The start itself is to be avoided.\n");
+            } else {
+                print("Every state that these button sets can reach from this start was tried.\n");
+            }
+            1
+        }
+        Verdict::GaveUp(done) => {
+            print(&format!("gave up at {} states, none within depth {}\n", search.states(), done));
+            print("Longer inputs were not all tried, so nothing is known of them.\n");
+            2
+        }
+        Verdict::Broken => {
+            print("no answer: the record of this search does not support one\n");
+            3
+        }
+    }
+}
+
+fn wide(job: &Job, inputs: &[Input], snes: Snes, query: Query) -> u8 {
+    print("beam search: what it finds is an upper bound only, and finding nothing shows nothing\n");
+    let order = if job.least { Order::Min } else { Order::Max };
+    if classify(&snes.wram, &query.goals, &query.avoids) != Class::Live {
+        print("the start is already at the goal or to be avoided\n");
+        return 3;
+    }
+    let mut beam = Beam::new(snes, query, job.scores.clone(), order, job.beam);
+    while beam.going() {
+        let sum = beam.layer();
+        row(&sum, &format!(" kept {} best {:X}", beam.kept(), beam.best), beam.weight());
+    }
+    match &beam.found {
+        Some(path) => {
+            if !replays(job, inputs, path) {
+                print("no answer: the input found does not work when played from the beginning\n");
+                return 3;
+            }
+            print(&format!("reached at depth {} moves {} (upper bound only)\n", path.len(), words(path)));
+            if write(job, inputs, path) { 0 } else { 3 }
+        }
+        None => {
+            print(if beam.stopped { "beam stopped at a limit\n" } else { "beam did not reach the goal\n" });
+            2
+        }
+    }
+}
+
+pub fn search(args: &[String]) -> ExitCode {
+    let Some(job) = parse(args) else {
+        say(crate::USAGE);
+        say(USAGE);
+        return ExitCode::from(3);
+    };
+    let Some(inputs) = opening(&job) else {
+        return ExitCode::from(3);
+    };
+    let Some(snes) = begin(&job, &inputs) else {
+        return ExitCode::from(3);
+    };
+    let q = &job.query;
+    let query = Query {
+        moves: q.moves.clone(),
+        goals: q.goals.clone(),
+        avoids: q.avoids.clone(),
+        depth: q.depth,
+        max_states: q.max_states,
+    };
+    let code = if job.beam > 0 {
+        wide(&job, &inputs, snes, query)
+    } else {
+        exact(&job, &inputs, snes, query)
+    };
+    ExitCode::from(code)
+}

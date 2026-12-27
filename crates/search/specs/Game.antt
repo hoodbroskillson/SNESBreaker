@@ -1,0 +1,40 @@
+-- What an answer means. A game is any kind of state with a step for each move; for the console, a
+-- state is a savestate's bytes, and a step is to load them, play a frame and save.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.search.specs.Graph use Arc
+from Rattle.search.types use End, Row, Verdict, rules-Class as Class
+from RattleGenerated.Prelude use List, [], length, ◌∷◌, ◌≡◌, ⊤
+
+pub record Game : Type 1 where
+    pub State : Type 0
+    pub step : State → ℕ → State
+    pub class : State → Class
+
+-- The moves, each of them one of the first `moves`, lead from `s` to a win, and through no state
+-- that is to be avoided.
+abbrev pub Reaches : (g : Game) → ℕ → g.State → List ℕ → Type 0
+Reaches g moves s [] = g.class s ≡ Class.Win
+Reaches g moves s (p ∷ ps) =
+    (¬ (g.class s ≡ Class.Avoid)) × (p < moves) × Reaches g moves (g.step s p) ps
+
+abbrev pub Effect : (g : Game) → (ℕ → g.State) → g.State → End → Type 0
+Effect g node s End.Cut = g.class s ≡ Class.Avoid
+Effect g node s End.Hit = g.class s ≡ Class.Win
+Effect g node s (End.Next k) = (g.class s ≡ Class.Live) × (s ≡ node k)
+
+-- The record tells the truth: this is what a proof has to be given about the search's own code,
+-- which writes down each frame as it plays it.
+abbrev pub Faithful : (g : Game) → ℕ → List Row → (ℕ → g.State) → Type 0
+Faithful g moves rows node =
+    (g.class (node 0) ≡ Class.Live)
+    × ((i j : ℕ) (to : End) → Arc rows moves i j to → Effect g node (g.step (node i) j) to)
+
+abbrev pub Answer : (g : Game) → ℕ → ℕ → g.State → Verdict → Type 0
+Answer g moves depth root (Verdict.Found path) =
+    Reaches g moves root path × ((ps : List ℕ) → length ps < length path → ¬ Reaches g moves root ps)
+Answer g moves depth root Verdict.NotWithin =
+    (ps : List ℕ) → length ps ≤ depth → ¬ Reaches g moves root ps
+Answer g moves depth root Verdict.Never = (ps : List ℕ) → ¬ Reaches g moves root ps
+Answer g moves depth root (Verdict.GaveUp d) =
+    (ps : List ℕ) → length ps ≤ d → ¬ Reaches g moves root ps
+Answer g moves depth root Verdict.Broken = ⊤

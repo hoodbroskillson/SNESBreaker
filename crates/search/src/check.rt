@@ -1,0 +1,142 @@
+//! The checker: a small program that reads the search's record and alone decides the answer.
+//!
+//! It takes nothing from the search but the record itself: whatever the order of the search, its
+//! tables or its statistics, an answer that the record does not support becomes `Broken`. Follows
+//! crates/exact/src/check.rt of RATNes (MIT, Copyright (c) 2026 Mikola Lysenko).
+#![dialect(Rust)]
+
+use crate::{End, Row, Verdict};
+
+fn target(rows: &[Row], id: usize, depth: u64) -> bool
+    ensures ok { result ≡ true → specs.Target rows.now id depth }
+{
+    id < rows.len() && rows[id].depth <= depth
+}
+
+fn covered(rows: &[Row], edges: &[End], j: usize, depth: u64) -> bool
+    ensures ok { result ≡ true → specs.Covered rows.now edges.now j depth }
+{
+    if j >= edges.len() {
+        return false;
+    }
+    match edges[j] {
+        End::Cut => true,
+        End::Hit => false,
+        End::Next(id) => target(rows, id, depth),
+    }
+}
+
+/// Every move from this state was tried, none won, and each led to a state on record.
+fn complete(rows: &[Row], moves: usize, r: &Row) -> bool
+    ensures ok { result ≡ true → specs.Complete rows.now r.now moves }
+{
+    let depth = r.depth.saturating_add(1);
+    if depth == r.depth {
+        return false;
+    }
+    let mut j = 0;
+    while j < moves {
+        if !covered(rows, &r.edges, j, depth) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Every state on record at fewer than `limit` moves is complete.
+fn closed(rows: &[Row], moves: usize, limit: u64) -> bool
+    ensures ok { result ≡ true → specs.Closed rows.now moves limit }
+{
+    if !target(rows, 0, 0) {
+        return false;
+    }
+    let mut i = 0;
+    while i < rows.len() {
+        if rows[i].depth < limit && !complete(rows, moves, &rows[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Every state on record is complete.
+fn whole(rows: &[Row], moves: usize) -> bool
+    ensures ok { result ≡ true → specs.Whole rows.now moves }
+{
+    if !target(rows, 0, 0) {
+        return false;
+    }
+    let mut i = 0;
+    while i < rows.len() {
+        if !complete(rows, moves, &rows[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Where move `j` from state `id` led, if that is on record.
+fn arc(rows: &[Row], moves: usize, id: usize, j: usize) -> Option<End>
+    ensures ok { (to : _) → result ≡ Some to → specs.Arc rows.now moves id j to }
+{
+    if id >= rows.len() || j >= moves || j >= rows[id].edges.len() {
+        return None;
+    }
+    Some(rows[id].edges[j])
+}
+
+/// The path is on record from the start, and its last move, and no earlier one, wins.
+fn witness(rows: &[Row], moves: usize, path: &[u16]) -> bool
+    ensures ok { result ≡ true → specs.Walk rows.now moves 0 path.now }
+{
+    let mut id = 0;
+    let mut i = 0;
+    while i < path.len() {
+        let to = match arc(rows, moves, id, path[i] as usize) {
+            None => return false,
+            Some(t) => t,
+        };
+        match to {
+            End::Cut => return false,
+            End::Hit => return i + 1 == path.len(),
+            End::Next(k) => id = k,
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The answer, or `Broken`. The start must be live: neither won already nor to be avoided. In
+/// `Found`, moves are given by their numbers.
+pub fn certify(rows: &[Row], moves: usize, depth: u64, claim: Verdict) -> Verdict
+    ensures checked { specs.Checked rows.now moves depth result }
+{
+    match claim {
+        Verdict::Found(path) => {
+            let len = path.len() as u64;
+            if len > 0 && witness(rows, moves, &path) && closed(rows, moves, len - 1) {
+                return Verdict::Found(path);
+            }
+        }
+        Verdict::NotWithin => {
+            if closed(rows, moves, depth) {
+                return Verdict::NotWithin;
+            }
+        }
+        Verdict::Never => {
+            if whole(rows, moves) {
+                return Verdict::Never;
+            }
+        }
+        Verdict::GaveUp(d) => {
+            if closed(rows, moves, d) {
+                return Verdict::GaveUp(d);
+            }
+        }
+        Verdict::Broken => {}
+    }
+    Verdict::Broken
+}

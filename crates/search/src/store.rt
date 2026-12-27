@@ -1,0 +1,130 @@
+//! Many long byte strings that are mostly alike, such as savestates, each kept once.
+//!
+//! A string is cut into pages, and each different page is kept once and named by a number. The
+//! names, written one after another, are a shorter string, which is cut and named in the same way
+//! until one page is left. So what a new string costs is only the pages in which it differs.
+//!
+//! Names stand for whole contents (see table.rt, which compares every byte), but nothing here
+//! rests on that: `put` reads back what it kept and compares it with what it was given.
+#![dialect(Rust)]
+
+use crate::table::{SeenTable, bytes_eq};
+
+const PAGE: usize = 128;
+const NAME: usize = 4;
+/// 128 bytes to a page and 32 names to a page: 32 ^ 6 pages is more than any memory.
+const LEVELS: usize = 7;
+
+pub struct Store {
+    pages: SeenTable,
+    /// The last page of each string, which is short. Its number here is the string's number.
+    tops: SeenTable,
+    /// How long each string is.
+    sizes: Vec<usize>,
+}
+
+/// What `put` found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kept {
+    New(usize),
+    Old(usize),
+    /// Reading back gave other bytes, or there is no room for more names.
+    Failed,
+}
+
+fn at_most(a: usize, b: usize) -> usize
+    ensures least { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+impl Store {
+    pub fn new() -> Store {
+        Store { pages: SeenTable::new(), tops: SeenTable::new(), sizes: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.sizes.len()
+    }
+
+    /// About how many bytes of memory this holds.
+    pub fn weight(&self) -> usize {
+        self.pages.weight().saturating_add(self.tops.weight())
+    }
+
+    /// Names every page of `data`. None if the names have run out.
+    fn name(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+        let mut names: Vec<u8> = Vec::with_capacity(data.len() / PAGE * NAME + NAME);
+        for i in 0..data.len().div_ceil(PAGE) {
+            let from = at_most(i.saturating_mul(PAGE), data.len());
+            let to = at_most(from.saturating_add(PAGE), data.len());
+            let (_, name) = self.pages.intern(&data[from..to]);
+            if name > 0xFFFF_FFFF {
+                return None;
+            }
+            names.extend_from_slice(&(name as u32).to_le_bytes());
+        }
+        Some(names)
+    }
+
+    pub fn put(&mut self, data: &[u8]) -> Kept {
+        let mut names: Vec<u8> = match self.name(data) {
+            Some(n) => n,
+            None => return Kept::Failed,
+        };
+        for _ in 0..LEVELS {
+            if names.len() > PAGE {
+                names = match self.name(&names) {
+                    Some(n) => n,
+                    None => return Kept::Failed,
+                };
+            }
+        }
+        let (fresh, number) = self.tops.intern(&names);
+        if fresh {
+            if number != self.sizes.len() {
+                return Kept::Failed;
+            }
+            self.sizes.push(data.len());
+        }
+        if !bytes_eq(&self.get(number), data) {
+            return Kept::Failed;
+        }
+        if fresh { Kept::New(number) } else { Kept::Old(number) }
+    }
+
+    /// The bytes that these names stand for.
+    fn spell(&self, names: &[u8], room: usize) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::with_capacity(room);
+        for i in 0..names.len() / NAME {
+            let at = i.saturating_mul(NAME);
+            if at < names.len() && names.len() - at >= NAME {
+                let name = u32::from_le_bytes([names[at], names[at + 1], names[at + 2], names[at + 3]]);
+                out.extend_from_slice(self.pages.bytes(name as usize));
+            }
+        }
+        out
+    }
+
+    /// The string of this number, or nothing if there is none.
+    pub fn get(&self, number: usize) -> Vec<u8> {
+        if number >= self.sizes.len() {
+            return Vec::new();
+        }
+        let size = self.sizes[number];
+        // How many names there are at each level, up to the top.
+        let mut levels: usize = 1;
+        let mut length = size.div_ceil(PAGE).saturating_mul(NAME);
+        for _ in 0..LEVELS {
+            if length > PAGE {
+                length = length.div_ceil(PAGE).saturating_mul(NAME);
+                levels = levels.saturating_add(1);
+            }
+        }
+        let mut data = self.spell(self.tops.bytes(number), size);
+        for _ in 1..levels {
+            data = self.spell(&data, size);
+        }
+        data
+    }
+}
