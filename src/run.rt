@@ -1,0 +1,256 @@
+//! `snesbreaker run`: plays a ROM and writes down what came out.
+#![dialect(Rust)]
+
+use crate::boot::BOOT;
+use crate::{number, png, print, say};
+use cart::Cart;
+use snes::{Input, Output, PowerOn, Snes};
+
+pub struct Options {
+    pub rom: String,
+    pub frames: u64,
+    pub png: String,
+    pub ipl: String,
+    pub movie: String,
+    pub wav: String,
+    pub load: String,
+    pub save: String,
+    pub region: String,
+    pub peek: Vec<u64>,
+    pub hash: bool,
+    pub trace: u64,
+    pub on: PowerOn,
+}
+
+impl Options {
+    pub fn new() -> Options {
+        Options {
+            rom: String::new(),
+            frames: 60,
+            png: String::new(),
+            ipl: String::new(),
+            movie: String::new(),
+            wav: String::new(),
+            load: String::new(),
+            save: String::new(),
+            region: String::new(),
+            peek: Vec::new(),
+            hash: false,
+            trace: 0,
+            on: PowerOn::nominal(false),
+        }
+    }
+
+    /// Takes one option and its value. False if there is no such option or the value is bad.
+    pub fn set(&mut self, name: &str, value: &str) -> bool {
+        match name {
+            "--png" => self.png = String::from(value),
+            "--ipl" => self.ipl = String::from(value),
+            "--movie" => self.movie = String::from(value),
+            "--wav" => self.wav = String::from(value),
+            "--load-state" => self.load = String::from(value),
+            "--save-state" => self.save = String::from(value),
+            "--region" => {
+                self.region = String::from(value);
+                return value == "ntsc" || value == "pal";
+            }
+            _ => return self.set_number(name, value),
+        }
+        true
+    }
+
+    fn set_number(&mut self, name: &str, value: &str) -> bool {
+        let radix = if name == "--peek" { 16 } else { 10 };
+        let Some(n) = number(value, radix) else {
+            return false;
+        };
+        match name {
+            "--frames" => self.frames = n,
+            "--trace" => self.trace = n,
+            "--peek" => self.peek.push(n & 0x1FFFF),
+            "--power-on-wram" => self.on.wram = (n & 0xFF) as u8,
+            "--power-on-sound-ram" => self.on.sound_ram = (n & 0xFF) as u8,
+            "--power-on-vram" => self.on.vram = (n & 0xFF) as u8,
+            "--power-on-apu-hz" => self.on.apu_hz = (n & 0xFFFFFF) as u32,
+            "--power-on-apu-phase" => self.on.apu_phase = (n & 0xFF) as u8,
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub fn read(path: &str) -> Option<Vec<u8>> {
+    match std::fs::read(path) {
+        Ok(data) => Some(data),
+        Err(_) => {
+            say(&format!("snesbreaker: cannot read {}\n", path));
+            None
+        }
+    }
+}
+
+fn write(path: &str, data: &[u8]) -> bool {
+    if std::fs::write(path, data).is_err() {
+        say(&format!("snesbreaker: cannot write {}\n", path));
+        return false;
+    }
+    true
+}
+
+/// Builds the console with its cartridge in, as power is applied.
+pub fn console(options: &Options) -> Option<Snes> {
+    let file = read(&options.rom)?;
+    // Some images start with 512 bytes that a copier put there.
+    let skip = if file.len() % 1024 == 512 { 512 } else { 0 };
+    let image = &file[skip..];
+    if image.is_empty() || image.len() > 0x800000 {
+        say("snesbreaker: this is not a ROM image\n");
+        return None;
+    }
+    let header = cart::identify(image);
+    if header.coprocessor {
+        say("snesbreaker: this cartridge has a coprocessor, which is not modelled\n");
+        return None;
+    }
+    let mut ipl = BOOT;
+    if !options.ipl.is_empty() {
+        let dump = read(&options.ipl)?;
+        if dump.len() != 64 {
+            say("snesbreaker: a boot ROM has 64 bytes\n");
+            return None;
+        }
+        for i in 0..64 {
+            ipl[i] = dump[i];
+        }
+    }
+    let mut on = options.on;
+    on.pal = if options.region.is_empty() { header.pal } else { options.region == "pal" };
+    let mut snes = Snes::power_on(Cart::new(image, header.board, header.save_size), ipl, &on);
+    if !options.load.is_empty() {
+        let state = read(&options.load)?;
+        if !snes::state::load(&mut snes, &state) {
+            say("snesbreaker: this savestate is damaged or of another cartridge\n");
+            return None;
+        }
+    }
+    Some(snes)
+}
+
+/// 64-bit FNV-1a, for telling pictures and states apart in reports.
+pub fn hash(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for i in 0..data.len() {
+        h = (h ^ (data[i] as u64)).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Five bits to eight, dimmed by the brightness.
+fn level(value: u32, light: u32) -> u8 {
+    let v = value & 31;
+    (((v << 3) | (v >> 2)) * light / 15) as u8
+}
+
+pub fn colours(pixels: &[u32]) -> Vec<u8> {
+    let mut rgb: Vec<u8> = Vec::with_capacity(pixels.len() * 3);
+    for i in 0..pixels.len() {
+        let p = pixels[i];
+        let light = (p >> 15) & 15;
+        rgb.push(level(p, light));
+        rgb.push(level(p >> 5, light));
+        rgb.push(level(p >> 10, light));
+    }
+    rgb
+}
+
+fn wav(sound: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(sound.len() + 44);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((sound.len() + 36) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&[1, 0, 2, 0]);
+    out.extend_from_slice(&32000u32.to_le_bytes());
+    out.extend_from_slice(&128000u32.to_le_bytes());
+    out.extend_from_slice(&[4, 0, 16, 0]);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(sound.len() as u32).to_le_bytes());
+    out.extend_from_slice(sound);
+    out
+}
+
+fn trace(s: &Snes) {
+    let c = &s.cpu;
+    print(&format!(
+        "{:02X}:{:04X} a={:04X} x={:04X} y={:04X} s={:04X} d={:04X} b={:02X} p={:02X} e={} v={} h={}\n",
+        c.pbr, c.pc, c.a, c.x, c.y, c.s, c.d, c.dbr, c.p, c.e as u8, s.v, s.h
+    ));
+}
+
+pub fn run(options: &Options) -> bool {
+    let Some(mut snes) = console(options) else {
+        return false;
+    };
+    let mut pads: Vec<Input> = Vec::new();
+    if !options.movie.is_empty() {
+        let Some(text) = read(&options.movie) else {
+            return false;
+        };
+        match crate::movie::parse(&text) {
+            Some(inputs) => pads = inputs,
+            None => {
+                say("snesbreaker: this movie is damaged\n");
+                return false;
+            }
+        }
+    }
+    let mut out = Output::new(!options.png.is_empty() || options.hash);
+    let mut sound: Vec<u8> = Vec::new();
+    let mut traced = 0;
+    let idle = Input { pads: [0; 2], reset: false };
+    let mut frame: u64 = 0;
+    while frame < options.frames {
+        let mut input = if (frame as usize) < pads.len() { pads[frame as usize] } else { idle };
+        loop {
+            if traced < options.trace && snes.cpu.sync() {
+                trace(&snes);
+                traced += 1;
+            }
+            snes.cycle(&input, &mut out);
+            input.reset = false;
+            if !options.wav.is_empty() {
+                if let Some(s) = out.sample {
+                    sound.extend_from_slice(&s.left.to_le_bytes());
+                    sound.extend_from_slice(&s.right.to_le_bytes());
+                }
+            }
+            if out.frame {
+                break;
+            }
+        }
+        frame += 1;
+    }
+    report(options, &snes, &out, &sound)
+}
+
+fn report(options: &Options, snes: &Snes, out: &Output, sound: &[u8]) -> bool {
+    let mut good = true;
+    if options.hash {
+        let picture = hash(&colours(&out.video.pixels));
+        print(&format!("picture {:016x} state {:016x}\n", picture, hash(&snes::state::save(snes))));
+    }
+    for i in 0..options.peek.len() {
+        let at = options.peek[i] as usize;
+        print(&format!("{:05X}={:02X}\n", at, snes.wram.get(at)));
+    }
+    if !options.png.is_empty() {
+        good = write(&options.png, &png::encode(&colours(&out.video.pixels), 512, 240)) && good;
+    }
+    if !options.wav.is_empty() {
+        good = write(&options.wav, &wav(sound)) && good;
+    }
+    if !options.save.is_empty() {
+        good = write(&options.save, &snes::state::save(snes)) && good;
+    }
+    good
+}

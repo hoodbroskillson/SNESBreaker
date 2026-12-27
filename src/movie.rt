@@ -1,0 +1,44 @@
+//! Movies: a text file with one line a frame. Its first line is `snesbreaker movie 1`; then each
+//! line has the two controllers' buttons as four hexadecimal digits each, as $4218 shows them, and
+//! may end in `reset`, for the RESET button at the frame's start.
+#![dialect(Rust)]
+
+use crate::number;
+use snes::Input;
+
+const FIRST: &str = "snesbreaker movie 1";
+
+fn buttons(text: &str) -> Option<u16> {
+    if text.len() != 4 {
+        return None;
+    }
+    Some((number(text, 16)? & 0xFFFF) as u16)
+}
+
+pub fn parse(data: &[u8]) -> Option<Vec<Input>> {
+    let text = std::str::from_utf8(data).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != FIRST {
+        return None;
+    }
+    let mut inputs: Vec<Input> = Vec::new();
+    for line in lines {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() < 2 || words.len() > 3 || (words.len() == 3 && words[2] != "reset") {
+            return None;
+        }
+        let pads = [buttons(words[0])?, buttons(words[1])?];
+        inputs.push(Input { pads, reset: words.len() == 3 });
+    }
+    Some(inputs)
+}
+
+pub fn write(inputs: &[Input]) -> String {
+    let mut text = String::from(FIRST);
+    text.push_str("\n");
+    for i in 0..inputs.len() {
+        let end = if inputs[i].reset { " reset" } else { "" };
+        text.push_str(&format!("{:04X} {:04X}{}\n", inputs[i].pads[0], inputs[i].pads[1], end));
+    }
+    text
+}

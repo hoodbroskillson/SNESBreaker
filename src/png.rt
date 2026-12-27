@@ -1,0 +1,67 @@
+//! PNG files, without compression: RFC 1950 and 1951, and https://www.w3.org/TR/png/
+#![dialect(Rust)]
+
+const BLOCK: usize = 65535;
+
+fn crc(bytes: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for i in 0..256usize {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = if (c & 1) != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 };
+        }
+        table[i] = c;
+    }
+    let mut c: u32 = 0xFFFFFFFF;
+    for i in 0..bytes.len() {
+        c = table[((c ^ (bytes[i] as u32)) & 0xFF) as usize] ^ (c >> 8);
+    }
+    c ^ 0xFFFFFFFF
+}
+
+fn chunk(out: &mut Vec<u8>, name: &[u8], body: &[u8]) {
+    let mut whole: Vec<u8> = Vec::with_capacity(body.len() + 4);
+    whole.extend_from_slice(name);
+    whole.extend_from_slice(body);
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(&whole);
+    out.extend_from_slice(&crc(&whole).to_be_bytes());
+}
+
+fn stored(raw: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0x78, 0x01];
+    let mut at = 0;
+    let (mut a, mut b): (u32, u32) = (1, 0);
+    while at < raw.len() {
+        let size = if raw.len() - at > BLOCK { BLOCK } else { raw.len() - at };
+        out.push(if at + size == raw.len() { 1 } else { 0 });
+        out.extend_from_slice(&(size as u16).to_le_bytes());
+        out.extend_from_slice(&(!(size as u16)).to_le_bytes());
+        out.extend_from_slice(&raw[at..at + size]);
+        at += size;
+    }
+    for i in 0..raw.len() {
+        a = (a + raw[i] as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// Encodes rows of red, green and blue bytes.
+pub fn encode(rgb: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let mut raw: Vec<u8> = Vec::with_capacity(height * (1 + width * 3));
+    for y in 0..height {
+        raw.push(0);
+        raw.extend_from_slice(&rgb[y * width * 3..(y + 1) * width * 3]);
+    }
+    let mut out: Vec<u8> = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    let mut head: Vec<u8> = Vec::new();
+    head.extend_from_slice(&(width as u32).to_be_bytes());
+    head.extend_from_slice(&(height as u32).to_be_bytes());
+    head.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &stored(&raw));
+    chunk(&mut out, b"IEND", &[]);
+    out
+}

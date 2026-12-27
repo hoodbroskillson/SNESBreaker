@@ -15,11 +15,20 @@ library := core=$(libs)/core/src/lib.rt \
            std=$(libs)/std/src/lib.rt,core,access,alloc,global,heap,os
 crates := codec=crates/codec/src/lib.rt,core,std \
           cpu=crates/cpu/src/lib.rt,core,std,codec \
-          spc=crates/spc/src/lib.rt,core,std,codec
+          spc=crates/spc/src/lib.rt,core,std,codec \
+          apu=crates/apu/src/lib.rt,core,std,codec,spc \
+          ppu=crates/ppu/src/lib.rt,core,std,codec \
+          cart=crates/cart/src/lib.rt,core,std,codec \
+          snes=crates/snes/src/lib.rt,core,std,codec,cpu,apu,ppu,cart
 
 # The harnesses that tests drive: see each one's first lines under tools.
 .PHONY: dev cpucheck spccheck
-cpucheck spccheck: flags = -O3 --whole-program
+dev cpucheck spccheck: flags = -O3 --whole-program
+dev:
+	mkdir -p $(OUT)
+	$(build) --crate-name snesbreaker --output $(OUT)/snesbreaker $(library) $(crates) \
+		snesbreaker=src/main.rt,core,std,cart,snes
+
 cpucheck:
 	mkdir -p $(OUT)
 	$(build) --crate-name cpucheck --output $(OUT)/cpucheck $(library) $(crates) \
