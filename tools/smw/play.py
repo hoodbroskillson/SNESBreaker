@@ -27,9 +27,12 @@ from console import B, LEFT, RIGHT, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
 IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A
+SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites is, and its x
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
-WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA)
+WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
+           SPRITES, SPRITE_X)
+KOOPA_KID = 0x29
 DYING = 9
 
 LAYERS = 1200
@@ -46,6 +49,11 @@ class Mario:
         self.x = int.from_bytes(seen[4][:2], "little", signed=True) + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
+        self.sprites = seen[10], seen[11]
+
+    def boss(self):
+        """Which block the boss of the castle is on, if there is one."""
+        return next((x // 16 for kind, x in zip(*self.sprites) if kind == KOOPA_KID), None)
 
     def lost(self):
         return self.trigger == DYING or self.mode == OVERWORLD
@@ -248,8 +256,12 @@ def finish(console, pads, movie, pictures=None):
             console.step(pad)
     if pictures:
         console.picture(os.path.join(pictures, "goal.png"))
-    while Mario(console.step()).mode != OVERWORLD:
-        if console.frames > level + len(pads) + 3000:
+    mode = LEVEL
+    while mode != OVERWORLD:
+        # After a castle there is a story to click away.
+        tapped = mode != LEVEL and console.frames % 8 < 2
+        mode = Mario(console.step(B if tapped else 0)).mode
+        if console.frames > level + len(pads) + 6000:
             raise SystemExit("the game did not go back to the map")
     console.step(0, 240)
     if pictures:
