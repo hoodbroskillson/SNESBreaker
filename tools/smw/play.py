@@ -4,11 +4,12 @@
 
 It writes a movie of button presses, for `snesbreaker run ROM --movie MOVIE`. The search is a beam
 search: from each state kept, every choice is held for some frames, and of the states that come of
-it the ones furthest to the right are kept. It is quick, and says nothing about the best time.
+it the ones furthest to the right and fastest are kept. It is quick, and says nothing about the best time.
 docs/smw.md has the addresses.
 """
 import argparse
 import os
+import queue
 import sys
 import tempfile
 import time
@@ -18,16 +19,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import B, RIGHT, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
-IN_AIR, POWER, END_TIMER, MAP_STATE = 0x72, 0x19, 0x1493, 0x13D9
+IN_AIR, POWER, END_TIMER, MAP_STATE, METER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
-WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER)
+WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER)
 DYING = 9
 
-HOLD = 8          # frames for which one choice is held
-WORKERS = 2
-KEPT = 1000       # slots from here on hold the states being searched from
-LAYERS = 700
+LAYERS = 1200
 
 
 class Mario:
@@ -39,14 +37,19 @@ class Mario:
         self.y_speed = int.from_bytes(seen[3], "little", signed=True)
         self.x = int.from_bytes(seen[4][:2], "little", signed=True)
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
-        self.in_air, self.power, self.ended = seen[5][0], seen[6][0], seen[7][0]
+        self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
 
     def lost(self):
         return self.mode != LEVEL or self.trigger == DYING
 
+    def score(self):
+        """How far he is, and a guess at what his speed and a full run meter are worth later."""
+        return self.x + 2 * self.x_speed + self.meter // 4
+
     def cell(self):
         """States in one cell are nearly alike, so only one of them is kept."""
-        return self.x // 8, self.y // 16, self.x_speed // 8, self.y_speed // 24, self.power
+        return (self.x // 4, self.y // 16, self.x_speed // 4, self.y_speed // 24, self.power,
+                self.meter // 32, bool(self.in_air))
 
 
 def menus(console):
@@ -78,75 +81,73 @@ def menus(console):
     return marks
 
 
-def choices(mario, last):
+def choices(mario, last, hold):
     """The pads to hold for each choice from here."""
     run, jump = RIGHT | Y, RIGHT | Y | B
     if mario.in_air:
-        return [[run] * HOLD, [jump] * HOLD, [Y] * HOLD]
+        return [[run] * hold, [jump] * hold, [Y] * hold]
     # B only counts when it goes down, so it is let go for a frame if it was held.
     first = run if last & B else jump
-    return [[run] * HOLD, [first] + [jump] * (HOLD - 1), [first] + [jump] * 2 + [run] * (HOLD - 3),
-            [0] * HOLD]
+    late = hold // 2
+    return [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
+            [run] * late + [jump] * (hold - late), [0] * hold]
 
 
 class Kept:
-    def __init__(self, worker, slot, mario, pads):
-        self.worker, self.slot, self.mario, self.pads = worker, slot, mario, pads
+    """A state in a file, so that any console can go on from it."""
+
+    def __init__(self, path, mario, pads):
+        self.path, self.mario, self.pads = path, mario, pads
 
 
-def expand(console, worker, kept, first_slot):
-    """Every choice from each of these states. Returns the living ones, saved."""
-    made = []
-    for state in kept:
-        for pads in choices(state.mario, state.pads[-1] if state.pads else 0):
-            console.load(state.slot)
-            mario = Mario(console.play(pads))
-            if mario.lost():
-                continue
-            slot = first_slot + len(made)
-            console.save(slot)
-            made.append(Kept(worker, slot, mario, state.pads + pads))
-    return made
+def expand(free, state, pads, path):
+    """One choice from one state. Returns the state it leads to, unless he is lost."""
+    console = free.get()
+    try:
+        console.load_file(state.path)
+        mario = Mario(console.play(pads))
+        if mario.lost():
+            return None
+        console.save_file(path)
+        return Kept(path, mario, state.pads + pads)
+    finally:
+        free.put(console)
 
 
-def move(consoles, state, worker, slot, folder):
-    """Hands a state to another worker's console, through a file."""
-    path = os.path.join(folder, "state")
-    consoles[state.worker].load(state.slot)
-    consoles[state.worker].save_file(path)
-    consoles[worker].load_file(path)
-    consoles[worker].save(slot)
-    state.worker, state.slot = worker, slot
-
-
-def search(consoles, start, beam, folder):
-    """Returns the pads that end the level."""
-    here = [Kept(0, start, Mario(consoles[0].load(start)), [])]
-    span = beam * 8
-    with ThreadPoolExecutor(WORKERS) as pool:
+def search(consoles, beam, hold, folder):
+    """Returns the pads that end the level, from the first console as it stands."""
+    start = os.path.join(folder, "start")
+    consoles[0].save_file(start)
+    here = [Kept(start, Mario(consoles[0].step(0, 0)), [])]
+    free = queue.SimpleQueue()
+    for console in consoles:
+        free.put(console)
+    with ThreadPoolExecutor(len(consoles)) as pool:
         for layer in range(LAYERS):
-            base = KEPT + span * (layer % 2)
-            tasks = [pool.submit(expand, consoles[w], w, [s for s in here if s.worker == w], base)
-                     for w in range(WORKERS)]
-            made = [state for task in tasks for state in task.result()]
+            jobs = [(state, pads) for state in here
+                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold)]
+            tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"))
+                     for i, (state, pads) in enumerate(jobs)]
+            made = [state for task in tasks if (state := task.result())]
+            for state in here:
+                os.remove(state.path)
             if not made:
                 raise SystemExit("every state was lost")
-            made.sort(key=lambda s: -s.mario.x)
-            if any(s.mario.ended for s in made):
-                return next(s for s in made if s.mario.ended).pads
+            won = [state for state in made if state.mario.ended]
+            if won:
+                # Whichever counts down furthest got there first.
+                return min(won, key=lambda s: s.mario.ended).pads
+            made.sort(key=lambda s: -s.mario.score())
             here, cells = [], set()
             for state in made:
                 if len(here) < beam and state.mario.cell() not in cells:
                     cells.add(state.mario.cell())
                     here.append(state)
-            for w in range(WORKERS):
-                other = 1 - w
-                while (sum(s.worker == w for s in here) > beam // 2 + 1 and len(here) == beam):
-                    state = next(s for s in reversed(here) if s.worker == w)
-                    move(consoles, state, other, base + span - 1 - here.index(state), folder)
+                else:
+                    os.remove(state.path)
             if layer % 20 == 0:
                 best = here[0].mario
-                print(f"{(layer + 1) * HOLD} frames: x {best.x:#x} y {best.y:#x}, "
+                print(f"{(layer + 1) * hold} frames: x {best.x:#x} y {best.y:#x}, "
                       f"{len(here)} states", flush=True)
     raise SystemExit("the level was not finished")
 
@@ -156,11 +157,13 @@ def main():
     parser.add_argument("binary")
     parser.add_argument("rom")
     parser.add_argument("movie")
-    parser.add_argument("--beam", type=int, default=10)
+    parser.add_argument("--beam", type=int, default=10, help="how many states to keep")
+    parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
+    parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--pictures", help="a folder for pictures, outside the repository")
     options = parser.parse_args()
     began = time.time()
-    consoles = [Console(options.binary, options.rom) for _ in range(WORKERS)]
+    consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
     for each in consoles:
         each.watch(*WATCHED)
     console = consoles[0]
@@ -168,7 +171,7 @@ def main():
     console.save(1)
     level = console.frames
     with tempfile.TemporaryDirectory() as folder:
-        pads = search(consoles, 1, options.beam, folder)
+        pads = search(consoles, options.beam, options.hold, folder)
     print(f"the goal is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
 
     # Play it once more, and go on until the game is back on the map.

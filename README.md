@@ -3,7 +3,7 @@
 A cycle-by-cycle model of the Super Nintendo in [Rattle](https://github.com/anthropics/rattle), a dialect of Rust
 whose compiler checks proofs. It is made after the principles of [RATNes](https://github.com/mikolalysenko/ratnes), which
 does the same for the NES: the console is one pure function, so a speedrun can be replayed exactly,
-searched, and, for small goals, shown to have no faster input.
+searched, and, for small goals, shown to have no faster input. [docs/design.md](docs/design.md) tells how it is built.
 
     next_state, output = cycle(state, input)
 
