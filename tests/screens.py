@@ -37,6 +37,7 @@ KNOWN = {
                    "are right (docs/picture.md)",
     "InterlaceMoogle": "not a screenshot: the file is the artwork, GFX/BG.png, with 2404 colours. Our "
                        "screen is in every pixel what the ROM's tiles, map and palette say",
+    "LZ77WRAMGFX": "not a screenshot: the same artwork as InterlaceMoogle's",
     "RotZoom": "probably taken after button presses that are not recorded",
 }
 
