@@ -118,8 +118,9 @@ of the level that he has been in, goes back to them again and again, and presses
 | Yoshi's Island 4 | `explore.py`, two runs | 2874, 2064 |
 | Yoshi's Island 4 | `play.py --along` the second, `--beam 36`, 251 s | 1654 |
 | Iggy's Castle, with the fight | `explore.py`, two runs of up to seven minutes | 3948, 3582 |
+| Iggy's Castle | `play.py --along --to-last-room`, 320 s, then `explore.py` with three seeds | 312 fewer |
 
-`tools/smw/first-world.sbm` is all of it in one movie of 16061 frames: from power on, by way of Yoshi's
+`tools/smw/first-world.sbm` is all of it in one movie of 15749 frames: from power on, by way of Yoshi's
 Island 2, 3 and 4 and Iggy's Castle, to the map beyond, with 7E1F2E (exits found) at 4. In front of a boss
 the explorer also tells places apart by the block on which the boss stands. Without that it won the fight
 once in three runs; with it, three times in three from the same state, in 5 to 30 seconds.
@@ -133,8 +134,8 @@ movie here does.
 
 ### Donut Plains
 
-`tools/smw/donut-plains.sbm` goes on from there without a break, 47141 frames from power on: through the first
-world as above and then the levels below, back to the map with 7E1F2E at 10.
+`tools/smw/donut-plains.sbm` goes on without a break, 47141 frames from power on: through the first
+world, with an older and slower fight at its end, and then the levels below, back to the map with 7E1F2E at 10.
 
 | Level | `explore.py` | after `play.py --along`, `--beam 36` |
 |---|---:|---:|
