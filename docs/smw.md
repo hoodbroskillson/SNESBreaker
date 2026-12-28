@@ -270,13 +270,15 @@ the ghosts float on their own time, found it after 215 tries, in 89 seconds.
 
 ### Sunken Ghost Ship and the Valley of Bowser
 
-`tools/smw/valley.sbm` goes on from Wendy's Castle, 151305 frames from power on so far, to the map after the Sunken
-Ghost Ship. The valley comes up out of the sea then, and only after that 7E1F2E goes to 1D hex, 29 exits: 1500 frames
-more show it.
+`tools/smw/valley.sbm` goes on from Wendy's Castle, 161704 frames from power on so far, and ends on the map with
+7E1F2E at 1F hex, 31 exits. After the ghost ship the valley comes up out of the sea, and only then does the count go
+up.
 
 | Level | first way | after following it with a beam of 24 |
 |---|---:|---:|
 | Sunken Ghost Ship | 5694, in two runs | 5696, no better |
+| Valley of Bowser 1 | 3012, in one run | 2486 |
+| Valley of Bowser 2 | 5510, in two runs | 5258 |
 
 ### Doors, vines and switches
 
