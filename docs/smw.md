@@ -151,8 +151,8 @@ ends with 0E, the map, and 0A.
 
 ### Vanilla Dome
 
-`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 72744 frames from power on, and ends on the map with
-7E1F2E at 15. The way into the dome is one the game walks by itself; it then asks whether to save.
+`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 82885 frames from power on, and ends on the map with
+7E1F2E at 16. The way into the dome is one the game walks by itself; it then asks whether to save.
 
 | Level | first way | after `play.py --along`, `--beam 24` |
 |---|---:|---:|
@@ -161,6 +161,7 @@ ends with 0E, the map, and 0A.
 | Vanilla Ghost House | 4710, in three runs, helped | 4500 |
 | Vanilla Dome 3 | 6611, in three runs | 6408 |
 | Vanilla Dome 4 | 1856, by the first rush alone | 1856 |
+| Lemmy's Castle, with the fight | 7554, in two runs | 7560 |
 
 Behind the first pipe is a stretch of ground on the second layer. It begins to sink when Mario touches it,
 soon by half a dot a frame, and it does not come up again unless he goes back to the start. So he has to run
@@ -173,6 +174,10 @@ To count a full run as a place of its own was tried too, and came less far, 1044
 In Vanilla Dome 3 Mario crosses lava on a raft of skulls (sprite 61), which goes on without him when he steps
 off. The explorer did not see it, and stood on an island in the lava, safe and with no way on. Where the raft is,
 seen from Mario, is now part of his place, and from just before the raft the goal was then found in 73 seconds.
+
+Lemmy comes out of pipes with two decoys. His hits are counted in the sprite's byte of 7E1534, not in 7E1626 as
+Morton's are, and 7E1528 is 8 for a decoy. He counts rounds in 7E151C: 1 he rises, 2 he can be hit, 4 he was hit,
+3 he sinks. With the count and the round as part of the place, the fight was won in 36 seconds of searching.
 
 Vanilla Ghost House was not found in one go. Its exit door shows only while the P switch runs, and the switch
 also turns coins into blocks: those round the door wall it in, unless Mario took some of them before. The game
