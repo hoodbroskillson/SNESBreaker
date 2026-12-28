@@ -131,6 +131,25 @@ there and it goes on from the movie, so the outcome is never slower than what it
 way of 1878 frames through this level to 1494 in 230 s, in a run that came to it at another moment than the
 movie here does.
 
+### Donut Plains
+
+`tools/smw/donut-plains.sbm` goes on from there without a break, 36323 frames from power on: through the first
+world as above and then the levels below, back to the map with 7E1F2E at 9.
+
+| Level | `explore.py` | after `play.py --along`, `--beam 36` |
+|---|---:|---:|
+| Donut Plains 1 | 2532, 2772 | 1696 |
+| Donut Plains 2 | 4866, 4920 | 4796 |
+| Donut Ghost House | 2898 | 2796 |
+| Donut Plains 3 | 3528 | 2688 |
+| Donut Plains 4 | 2898 | 2592 |
+
+Morton's Castle, which ends this world, is not beaten yet.
+
+    snesbreaker run ROM --movie tools/smw/donut-plains.sbm --frames 36323 --peek 0100 --peek 1F2E
+
+ends with 0E, the map, and 09.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch

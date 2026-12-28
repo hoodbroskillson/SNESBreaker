@@ -4,7 +4,7 @@
 
 It keeps one state for each place of the level that Mario has reached, a place being one block, on the
 ground or in the air. Again and again it goes back to one of them, sooner to those that were tried
-less often, are further right in their room (as long as that leads on), or seldom end in his death, and
+less often, are further from where he came into the room (as long as that leads on), or seldom end in his death, and
 presses buttons at random for a while. Rooms take turns, newer ones oftener, and a door back to a known room
 leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
 finishes the level, slowly: `play.py --along MOVIE` makes it faster.
@@ -33,15 +33,15 @@ ON_VINE = [(UP, 6), (LEFT, 1), (RIGHT, 1), (DOWN, 1), (LEFT | Y | B, 2), (RIGHT 
 
 
 class Place:
-    def __init__(self, path, pads, mario):
-        self.path, self.pads, self.x, self.tries, self.deaths = path, pads, mario.at, 0, 0
-        self.worth = 3 if mario.climbs or not mario.in_air else 1
+    def __init__(self, path, pads, far):
+        """`far` is how far this is from where he came into the room."""
+        self.path, self.pads, self.far, self.tries, self.deaths = path, pads, far, 0, 0
 
     def weight(self, furthest):
         """More for a place on the ground, tried less often, further on, and where he does not nearly always
         die soon, as he does when he is already falling into a pit."""
         alive = (1 + self.tries - self.deaths) / (1 + self.tries)
-        return self.worth * (1 + self.tries) ** -1.2 * alive ** 2 * 0.5 ** (max(0, furthest - self.x) / 160)
+        return self.worth * (1 + self.tries) ** -1.2 * alive ** 2 * 0.5 ** (max(0, furthest - self.far) / 160)
 
 
 def where(mario):
@@ -58,7 +58,8 @@ class Explorer:
         self.lock = threading.Lock()
         self.places = {}
         self.rooms = {}      # for each room, in the order found, how often it was picked
-        self.reached = {}    # for each room, how far right he came, and when
+        self.doors = {}      # where he first came into each room
+        self.reached = {}    # how far from there he came, and when
         self.names = 0
         self.found = None
 
@@ -69,15 +70,26 @@ class Explorer:
         self.rooms[room] += 1
         places = [place for key, place in self.places.items() if key[0] == room]
         # Where 40 tries led to nothing better, he is stuck, and that no longer counts as the furthest.
-        furthest = max([0] + [p.x for p in places if p.tries < 40 and p.deaths * 2 <= p.tries + 1])
-        # The way out may be on the left. So the longer it is since he came further right in this room, the
-        # more picks do not care how far right a place is, up to half of them.
+        furthest = max([0] + [p.far for p in places if p.tries < 40 and p.deaths * 2 <= p.tries + 1])
+        # The way out may be near the way in. So the longer it is since he came further in this room, the
+        # more picks do not care how far a place is, up to half of them.
         _, since = self.reached[room]
         if dice.random() < min(0.5, (time.time() - since) / 120):
             furthest = 0
         weights = [p.weight(furthest) for p in places]
         place = dice.choices(places, weights)[0]
         place.tries += 1
+        return place
+
+    def place(self, room, path, pads, mario):
+        """A new place, and what it says of its room."""
+        self.rooms.setdefault(room, 0)
+        x, y = self.doors.setdefault(room, (mario.at, mario.y))
+        far = abs(mario.at - x) + abs(mario.y - y)
+        if far > self.reached.get(room, (-16, 0))[0] + 15:
+            self.reached[room] = far, time.time()
+        place = Place(path, pads, far)
+        place.worth = 3 if mario.climbs or not mario.in_air else 1
         return place
 
     def note(self, console, mario, pads):
@@ -92,15 +104,12 @@ class Explorer:
             path = os.path.join(self.folder, str(self.names))
         console.save_file(path)
         with self.lock:
-            place = Place(path, pads, mario)
+            place = self.place(key[0], path, pads, mario)
             if old:
                 # A shorter way there gives it new worth. Another state for a worn place does not.
                 share = 2 if len(pads) < len(old.pads) else 1
                 place.tries, place.deaths = old.tries // share, old.deaths // share
             self.places[key] = place
-            self.rooms.setdefault(key[0], 0)
-            if place.x > self.reached.get(key[0], (-1000, 0))[0] + 15:
-                self.reached[key[0]] = place.x, time.time()
 
     def work(self, number):
         console, dice = self.consoles[number], random.Random(self.seed * 1000 + number)
@@ -132,9 +141,7 @@ class Explorer:
         start = os.path.join(self.folder, "0")
         console.save_file(start)
         mario = Mario(console.step(0, 0))
-        self.places[where(mario)] = Place(start, [], mario)
-        self.rooms[where(mario)[0]] = 0
-        self.reached[where(mario)[0]] = mario.at, time.time()
+        self.places[where(mario)] = self.place(where(mario)[0], start, [], mario)
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
             thread.start()
@@ -144,9 +151,8 @@ class Explorer:
             if time.time() - began > 15:
                 began = time.time()
                 with self.lock:
-                    most = {room: max(p.x for k, p in self.places.items() if k[0] == room) for room in self.rooms}
-                    print(f"{len(self.places)} places; the furthest x in each room:",
-                          *(f"{x:#x}" for x in most.values()), flush=True)
+                    print(f"{len(self.places)} places; how far he came in each room:",
+                          *(far for far, _ in self.reached.values()), flush=True)
         return self.found
 
 
