@@ -2,8 +2,8 @@
 
     python3 -I tools/smw/play.py BINARY ROM MOVIE [--after MOVIE] [--along MOVIE] [--beam N] [--pictures FOLDER]
 
-With --after it plays that movie, which should end on the map, and goes on with the level at which
-Mario then stands. The game itself walks him there when a level opens the way.
+With --after it plays that movie, which should end on the map, and goes on with the nearest
+level that is not finished. It finds the way there on the map by trying the directions and B at each stop.
 
 With --along it does not look for the ones furthest to the right but for the ones furthest along the
 way of that movie, one that explore.py found. It has to be a movie that begins as this one does.
@@ -11,7 +11,8 @@ That movie's own state is always among those kept, so what comes out is no slowe
 
 It writes a movie of button presses, for `snesbreaker run ROM --movie MOVIE`. The search is a beam
 search: from each state kept, every choice is held for some frames, and of the states that come of
-it the ones furthest to the right and fastest are kept, and some that stand safely. It is quick, and says nothing about the best time.
+it the ones furthest to the right and fastest are kept, and some that stand safely.
+It is quick, and says nothing about the best time.
 docs/smw.md has the addresses.
 """
 import argparse
@@ -20,11 +21,11 @@ import queue
 import sys
 import tempfile
 import time
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from console import B, LEFT, RIGHT, UP, Y, Console
+from console import B, DOWN, LEFT, RIGHT, UP, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
 IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA, WATER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A, 0x75
@@ -42,7 +43,9 @@ KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit,
 # Lemmy and Wendy (the first of these is 5 or 6) come out of pipes with two decoys, whose look is 8. They
 # count their hits elsewhere, and rise, stay and sink in phases.
 WHICH_KID, LOOK, PIPE_HITS, PHASE, DECOY = (0xC2, 12), (0x1528, 12), (0x1534, 12), (0x151C, 12), 8
-STANDING, WALKING = 3, 4
+STANDING, WALKING, ASKING = 3, 4, 5    # on the map, and the last is the question whether to save
+WHICH_LEVEL, LEVELS, FINISHED = 0x13BF, (0x1EA2, 96), 0x80
+MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
@@ -127,9 +130,59 @@ def tap(console, mode):
     return console.frames
 
 
+def settle(console, pad):
+    """Holds this pad for a moment on the map, and waits until Mario stands there again or is in a level, with
+    the question whether to save answered. Returns the pads, or None if that does not come."""
+    pads = []
+    for number in range(900):
+        (mode,), (state,) = console.peek(MODE, MAP_STATE)
+        if mode == LEVEL or number > 3 and mode == OVERWORLD and state == STANDING:
+            return pads
+        asked = mode == OVERWORLD and state == ASKING and console.frames % 8 < 2
+        pads.append(pad if number < 8 else B if asked else 0)
+        console.step(pads[-1])
+    return None
+
+
+def travel(console):
+    """From the map into the nearest level that is not finished yet, by the fewest moves. A move is a
+    direction, or B, which enters a level or a pipe."""
+    console.save(2)
+    way = settle(console, 0)
+    if way is None:
+        raise SystemExit("Mario does not come to stand on the map")
+    seen = {tuple(console.peek(*MAP_PLACE))}
+    with tempfile.TemporaryDirectory() as folder:
+        def keep(way):
+            path = os.path.join(folder, str(len(seen)))
+            console.save_file(path)
+            return path, way
+        places = deque([keep(way)])
+        while places:
+            path, way = places.popleft()
+            for pad in (B, UP, DOWN, LEFT, RIGHT):
+                console.load_file(path)
+                levels, = console.peek(LEVELS)
+                pads = settle(console, pad)
+                if pads is None:
+                    continue
+                (mode,), (level,) = console.peek(MODE, WHICH_LEVEL)
+                here = tuple(console.peek(*MAP_PLACE))
+                if mode == LEVEL and not levels[level] & FINISHED:
+                    console.load(2)
+                    console.drop(2)
+                    for pad in way + pads:
+                        console.step(pad)
+                    return console.frames
+                if mode != LEVEL and here not in seen:
+                    seen.add(here)
+                    places.append(keep(way + pads))
+    raise SystemExit("no level that is not finished can be reached on the map")
+
+
 def after(console, path):
-    """Plays a movie, and then, if Mario is on the map, enters the level where he stands. In
-    a level it also returns where he came into the room."""
+    """Plays a movie, and then, if Mario is on the map, enters the nearest level that
+    is not finished. In a level it also returns where he came into the room."""
     console.watch(*WATCHED)
     room = door = None
     for first, second in read(path):
@@ -142,7 +195,7 @@ def after(console, path):
         return {"level": console.frames, "door": door}
     if mario.mode != OVERWORLD:
         raise SystemExit("that movie does not end on the map")
-    return {"level": tap(console, LEVEL)}
+    return {"level": travel(console)}
 
 
 def menus(console):

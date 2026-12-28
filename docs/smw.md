@@ -187,6 +187,10 @@ prefer such places. It was given the end of one run as the start of the next, th
 hand: from the top of a vine that is not on the way. Jumping straight back from the coins to the switch
 was tried too, but a bubble floats in the gap, and in about 800 timings Mario met it or fell short.
 
+On the map the game walks Mario to a new level by itself, but not after Lemmy's Castle: there he has to go into a
+pipe and then up. So the tools search the map too, breadth first, and take the first level that 7E1EA2 + level
+does not show as finished. From Lemmy's Castle that finds Cheese Bridge Area (level 0F) in three seconds.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch
