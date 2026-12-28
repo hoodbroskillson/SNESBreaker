@@ -271,8 +271,8 @@ the ghosts float on their own time, found it after 215 tries, in 89 seconds.
 
 ### Sunken Ghost Ship and the Valley of Bowser
 
-`tools/smw/valley.sbm` goes on from Wendy's Castle, 168110 frames from power on so far, and ends on the map with
-7E1F2E at 21 hex, 33 exits. After the ghost ship the valley comes up out of the sea, and only then does the count go
+`tools/smw/valley.sbm` goes on from Wendy's Castle, 181435 frames from power on so far, and ends on the map with
+7E1F2E at 23 hex, 35 exits. After the ghost ship the valley comes up out of the sea, and only then does the count go
 up.
 
 | Level | first way | after following it with a beam of 24 |
@@ -282,9 +282,18 @@ up.
 | Valley of Bowser 2 | 5510, in two runs | 5258 |
 | Valley Ghost House | 1584, joined from two searches | 1380 |
 | Valley of Bowser 3 | 2988, in one run | 2784 |
+| Valley of Bowser 4 | 3138, in one run | 2576 |
+| Larry's Castle | 8182, joined from four pieces | 6918, the fight searched anew: 390, 696, 414 and 396 frames |
 
 In the ghost house, runs saved one after another went back through doors to rooms known before. One run from the
 entrance of the main room, with `--aim 2600 300` for its right side, was through in less than 240 seconds.
+
+In Larry's Castle a wall of blocks from floor to ceiling closes the second room. A Magikoopa opens it: his spells turn
+blocks into enemies. The explorer does not see blocks change, and so had no reason to stay there. From a safe spot
+at the wall, a hole one block high was there after 568 frames of doing nothing, and small Mario fits through. Once
+the way was known, the beam found one that has him through the wall some 1100 frames sooner.
+For the beam, where the head of the snake is belongs to which part of the level it is, or a spot below the snake's
+upper track passes for one of the lower track, thousands of frames away.
 
 ### Doors, vines and switches
 

@@ -111,8 +111,9 @@ class Mario:
 
     @property
     def part(self):
-        """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one."""
-        return self.room, self.hits
+        """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one,
+        and so does each block of a snake's way, which winds about."""
+        return self.room, self.hits, self.snake
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
