@@ -244,6 +244,23 @@ that stands next to Roy counts for as much as one that hits him, and the 466 fra
 the third hit. So `--to-last-room` stops at the door, and explore.py fights from there. Four seeds of 150 seconds at
 most gave fights of 1224, 1530, 1512 and 1620 frames, where the first one found had taken 1618.
 
+### Chocolate Island
+
+`tools/smw/chocolate-island.sbm` goes on from Roy's Castle, 127782 frames from power on so far, and ends on the map
+with 7E1F2E at 19 hex, 25 exits.
+
+| Level | first way | after following it with a beam of 24 |
+|---|---:|---:|
+| Chocolate Island 1 | 1950 | 1892 |
+| Choco-Ghost House | 2486, joined from three searches | 2486 |
+
+In the ghost house the way out is a door on a platform in the middle of the second room, 128 pixels above the floor
+and walled off on its left. The explorer ran on to the dead end at the right. It now sees where the nearest ghost is
+(sprites AF and B0), jumps with a spin to both sides, and with `--aim X Y` a place nearer to that point counts as
+further on. That showed the way, a spin jump off a line of ghosts at the platform's right end, but did not find it in
+two runs of 240 seconds. A search of nothing but spin jumps from the floor below, with a random wait before them as
+the ghosts float on their own time, found it after 215 tries, in 89 seconds.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch

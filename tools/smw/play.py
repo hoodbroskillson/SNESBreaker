@@ -37,6 +37,7 @@ SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites
 ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's time
 SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
 ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
+GHOSTS = 0xAF, 0xB0    # a block that follows him while he looks away, and a line of ghosts to spin on
 RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
@@ -97,6 +98,11 @@ class Mario:
         # Where the raft is, seen from Mario, in steps of 32 pixels; it goes on without him.
         self.raft = min(((x - self.at + 128) % 256 // 32 for kind, there, x in zip(seen[10], seen[15], seen[11])
                          if there and kind == RAFT), default=None)
+        # Where the nearest ghost to step on is, seen from Mario, in steps of 32 pixels.
+        self.ghost = min(((abs(x + 256 * high - self.at) + abs((y - self.y + 128) % 256 - 128),
+                           (x + 256 * high - self.at) // 32, ((y - self.y + 128) % 256 - 128) // 32)
+                          for kind, there, x, high, y in zip(seen[10], seen[15], seen[11], seen[28], seen[27])
+                          if there and kind in GHOSTS and abs(x + 256 * high - self.at) < 96), default=(0,))[1:]
         # The block where the head of the snake is, and whether he is near it. Its phase is 0, the tail's is not.
         self.snake = next(((seen[11][n] // 16 + 16 * seen[28][n], seen[27][n] // 16) for n in range(12)
                            if seen[15][n] and seen[10][n] == SNAKE and seen[25][n] == 0), None)

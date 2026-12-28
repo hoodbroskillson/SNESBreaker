@@ -29,7 +29,7 @@ WORN = 8          # tries from one state
 BEAM, HOLD, PATIENCE = 30, 8, 25    # for the rush at the start
 SPAN = 20         # looks before going back to another state
 PADS = [(RIGHT | Y, 6), (RIGHT | Y | B, 6), (LEFT | Y, 2), (LEFT | Y | B, 2), (0, 2), (B, 1), (RIGHT, 1),
-        (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1),
+        (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (LEFT | Y | A, 0.3), (A, 0.3), (RIGHT | UP | B, 1),
         # A door opens only within a few pixels and when UP goes down, so these tap it on the way.
         ((RIGHT | UP, RIGHT), 1), ((LEFT | UP, LEFT), 1)]
 ON_VINE = [(UP, 6), (LEFT, 1), (RIGHT, 1), (DOWN, 1), (LEFT | Y | B, 2), (RIGHT | Y | B, 2)]
@@ -49,16 +49,16 @@ class Place:
 
 def where(mario):
     """What makes two places differ. In front of a boss, where the boss is counts too, and how often he was hit,
-    and so do moving walls, a raft, a snake of blocks, a P switch that runs and the things that lie about: a springboard helps
+    and so do moving walls, a raft, a snake of blocks, ghosts, a P switch that runs and the things that lie about: a springboard helps
     only where it is wanted. A key in his hands and being big open ways, so they count as another room."""
     room = mario.room, mario.switched, mario.items, mario.hits, mario.has_key, mario.power != 0
     # In the air a place is four blocks. There are many such places, and fewer tries from them lead on.
     size = 32 if mario.in_air and not mario.climbs else 16
-    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft, mario.snake
+    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft, mario.snake, mario.ghost
 
 
 class Explorer:
-    def __init__(self, consoles, folder, seconds, seed, door=None):
+    def __init__(self, consoles, folder, seconds, seed, door=None, aim=None):
         self.consoles, self.folder, self.seed = consoles, folder, seed
         self.began = time.time()
         self.until = self.began + seconds
@@ -68,6 +68,7 @@ class Explorer:
         self.doors = {}      # where he first came into each room
         self.reached = {}    # how far from there he came, and when
         self.names = 0
+        self.aim = aim       # x and y of a place to come near to in the first room, if someone gave one
         self.door = door     # where he came into the first room, if that was not here
         self.dropped = deque()    # states not needed any more, but another thread may be about to load one
         self.found = None
@@ -95,6 +96,8 @@ class Explorer:
         self.rooms.setdefault(room, 0)
         x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
         far = max(abs(mario.at - x), abs(mario.y - y)) + 16 * ridden
+        if self.aim and mario.room == next(iter(self.doors)):
+            far = max(0, 4000 - abs(mario.at - self.aim[0]) - 2 * abs(mario.y - self.aim[1]))
         # If it went on without him, he is lost, however safe it is there.
         behind = ridden > 0 and mario.snake and not mario.rides
         if behind:
@@ -236,6 +239,8 @@ def main():
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
+    parser.add_argument("--aim", type=int, nargs=2, metavar=("X", "Y"),
+                        help="in the room where it begins, a place nearer to this one counts as further on")
     options = choose_goal(parser)
     consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
     for each in consoles:
@@ -245,7 +250,7 @@ def main():
     # A state in a slot, unlike one in a file, knows the way there, which `movie` needs.
     consoles[0].save(1)
     with tempfile.TemporaryDirectory() as folder:
-        explorer = Explorer(consoles, folder, options.seconds, options.seed, marks.get("door"))
+        explorer = Explorer(consoles, folder, options.seconds, options.seed, marks.get("door"), options.aim)
         pads = explorer.run()
     if pads is None:
         consoles[0].load(1)
