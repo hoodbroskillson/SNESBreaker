@@ -45,10 +45,10 @@ class Place:
 
 
 def where(mario):
-    """What makes two places differ. In front of a boss, where the boss is counts too, and so do a P switch
-    that runs and the things that lie about, since they open other ways."""
+    """What makes two places differ. In front of a boss, where the boss is counts too, and so do moving
+    walls, a P switch that runs and the things that lie about, since they open other ways."""
     room = mario.room, mario.switched, mario.items
-    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss()
+    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss(), mario.walls
 
 
 class Explorer:
@@ -84,7 +84,7 @@ class Explorer:
     def place(self, room, path, pads, mario):
         """A new place, and what it says of its room."""
         self.rooms.setdefault(room, 0)
-        x, y = self.doors.setdefault(room, (mario.at, mario.y))
+        x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
         far = abs(mario.at - x) + abs(mario.y - y)
         if far > self.reached.get(room, (-16, 0))[0] + 15:
             self.reached[room] = far, time.time()
