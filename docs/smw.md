@@ -151,13 +151,14 @@ ends with 0E, the map, and 0A.
 
 ### Vanilla Dome
 
-`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 56600 frames from power on, and ends on the map with
-7E1F2E at 12. The way into the dome is one the game walks by itself; it then asks whether to save.
+`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 62201 frames from power on, and ends on the map with
+7E1F2E at 13. The way into the dome is one the game walks by itself; it then asks whether to save.
 
 | Level | first way | after `play.py --along`, `--beam 24` |
 |---|---:|---:|
 | Vanilla Dome 1 | 4307 | 3720 |
 | Vanilla Dome 2 | 4932, in one run | 3352 |
+| Vanilla Ghost House | 4710, in three runs, helped | 4500 |
 
 Behind the first pipe is a stretch of ground on the second layer. It begins to sink when Mario touches it,
 soon by half a dot a frame, and it does not come up again unless he goes back to the start. So he has to run
@@ -166,6 +167,14 @@ The beam search crossed in 624 frames, found in about 20 seconds, and then stood
 So the explorer now begins with the beam search, and explores from the places on that way.
 From behind the first pipe the two together found the goal in 174 seconds.
 To count a full run as a place of its own was tried too, and came less far, 1044 dots.
+
+Vanilla Ghost House was not found in one go. Its exit door shows only while the P switch runs, and the switch
+also turns coins into blocks: those round the door wall it in, unless Mario took some of them before. The game
+remembers taken coins when he leaves the room and comes back. So the way is to the coins, out by another door
+and round, to the switch, and back to the exit. The explorer does not know which coins are gone, so it cannot
+prefer such places. It was given the end of one run as the start of the next, three times, the second time by
+hand: from the top of a vine that is not on the way. Jumping straight back from the coins to the switch
+was tried too, but a bubble floats in the gap, and in about 800 timings Mario met it or fell short.
 
 ### Doors, vines and switches
 

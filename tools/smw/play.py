@@ -272,7 +272,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
     consoles[0].save_file(start)
     here = [Kept(start, Mario(consoles[0].step(0, 0)), [])]
     guide = furthest = here[0]
-    since = 0
+    since, reached = 0, {}    # how far he came in each room, as a door may lead back to one
     free = queue.SimpleQueue()
     for console in consoles:
         free.put(console)
@@ -300,7 +300,8 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
                     return state.pads
             here = choose(made, beam)
             ahead = max(here, key=lambda s: s.mario.x)
-            if ahead.mario.x > furthest.mario.x:
+            if ahead.mario.at > reached.get(ahead.mario.room, -1):
+                reached[ahead.mario.room] = ahead.mario.at
                 furthest, since = ahead, layer
             elif layer - since >= patience:
                 raise Stuck(furthest.pads)
