@@ -246,8 +246,8 @@ most gave fights of 1224, 1530, 1512 and 1620 frames, where the first one found 
 
 ### Chocolate Island
 
-`tools/smw/chocolate-island.sbm` goes on from Roy's Castle, 137011 frames from power on so far, and ends on the map
-with 7E1F2E at 1B hex, 27 exits.
+`tools/smw/chocolate-island.sbm` goes on from Roy's Castle, 144469 frames from power on, and ends on the map
+with 7E1F2E at 1C hex, 28 exits.
 
 | Level | first way | after following it with a beam of 24 |
 |---|---:|---:|
@@ -255,6 +255,7 @@ with 7E1F2E at 1B hex, 27 exits.
 | Choco-Ghost House | 2486, joined from three searches | 2486 |
 | Chocolate Island 2 | 2658, in one run | 2278 |
 | Chocolate Secret | 5040, in two runs | 4918 |
+| Wendy's Castle | 5064, in two runs | 4446, the fight searched anew: 1188, 972, 1458 and 1488 frames |
 
 The last cave of Chocolate Secret has ground that sinks into lava. A place there is safe for a second or so, and the
 explorer had saved one as the end of a run. It now plays on at random from a place before it saves it, and he has to
