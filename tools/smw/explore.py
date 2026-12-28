@@ -6,8 +6,9 @@ It keeps one state for each place of the level that Mario has reached, a place b
 ground, or four in the air. Again and again it goes back to one of them, sooner to those that were tried
 less often, are further from where he came into the room (as long as that leads on), or seldom end in his death, and
 presses buttons at random for a while. Rooms take turns, newer ones oftener, and a door back to a known room
-leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
-finishes the level, slowly: `play.py --along MOVIE` makes it faster.
+leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019,
+https://arxiv.org/abs/1901.10995). It begins with the search of play.py, which is better where he must be fast.
+The movie it writes finishes the level, slowly: `play.py --along MOVIE` makes it faster.
 """
 import argparse
 import os
@@ -20,11 +21,12 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import A, B, DOWN, LEFT, RIGHT, UP, Y, Console
-from play import WATCHED, Mario, after, finish, hold, menus, survives
+from play import WATCHED, Mario, Stuck, after, finish, hold, menus, search, survives
 
 STEP = 6          # frames between two looks at where he is
 SOON = 10         # looks: who dies within this many was as good as dead
 WORN = 8          # tries from one state
+BEAM, HOLD, PATIENCE = 30, 8, 25    # for the rush at the start
 SPAN = 20         # looks before going back to another state
 PADS = [(RIGHT | Y, 6), (RIGHT | Y | B, 6), (LEFT | Y, 2), (LEFT | Y | B, 2), (0, 2), (B, 1), (RIGHT, 1),
         (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1),
@@ -58,7 +60,8 @@ def where(mario):
 class Explorer:
     def __init__(self, consoles, folder, seconds, seed, door=None):
         self.consoles, self.folder, self.seed = consoles, folder, seed
-        self.until = time.time() + seconds
+        self.began = time.time()
+        self.until = self.began + seconds
         self.lock = threading.Lock()
         self.places = {}
         self.rooms = {}      # for each room, in the order found, how often it was picked
@@ -149,6 +152,28 @@ class Explorer:
                     break
                 self.note(console, mario, pads)
 
+    def rush(self):
+        """Runs right with the search of play.py for as long as that leads on. It is good where he must be fast,
+        such as on ground that sinks, and bad at walls, so its way gives places to explore from. Returns
+        the pads if they already end the level."""
+        console = self.consoles[0]
+        start = os.path.join(self.folder, "rush")
+        console.save_file(start)
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                return search(self.consoles, BEAM, HOLD, folder, None, PATIENCE)
+            except Stuck as stuck:
+                way = stuck.pads
+        mario = Mario(console.load_file(start))
+        for first in range(0, len(way), STEP):
+            mario = Mario(console.play(way[first:first + STEP]))
+            if mario.lost() or mario.ended:
+                break
+            if not mario.between():
+                self.note(console, mario, way[:first + STEP])
+        console.load_file(start)
+        return None
+
     def run(self):
         """Returns the pads that end the level, or None."""
         console = self.consoles[0]
@@ -158,6 +183,9 @@ class Explorer:
         if self.door:
             self.doors[mario.room] = self.door
         self.places[where(mario)] = self.place(where(mario)[0], start, [], mario)
+        console.load_file(start)
+        self.found = self.rush()
+        self.until += time.time() - self.began
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
             thread.start()
@@ -172,12 +200,15 @@ class Explorer:
         return self.found
 
     def furthest(self):
-        """The way to the furthest place of the room that was found last, on the ground and with no more than
-        half of the tries from it ending in his death."""
-        room = list(self.doors)[-1]
-        here = [p for key, p in self.places.items() if key[0][0] == room]
-        good = [p for p in here if p.worth > 1 and p.tries and p.deaths * 2 <= p.tries]
-        return max(good or here, key=lambda p: p.far).pads
+        """The way to the furthest safe place of the room that was found last: on the ground, and with at least
+        four tries, no more than half of them ending in his death. With fewer tries he may be just above the
+        lava. If that room has none, this looks in the room before it."""
+        for room in reversed(self.doors):
+            safe = [p for key, p in self.places.items() if key[0][0] == room
+                    and p.worth > 1 and p.tries >= 4 and p.deaths * 2 <= p.tries]
+            if safe:
+                return max(safe, key=lambda p: p.far).pads
+        return []
 
 
 def main():

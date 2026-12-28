@@ -179,6 +179,14 @@ def hold(console, pads):
     return mario, pads
 
 
+class Stuck(Exception):
+    """The search came no further. `pads` lead to where he was furthest."""
+
+    def __init__(self, pads):
+        super().__init__("the search came no further")
+        self.pads = pads
+
+
 class Kept:
     """A state in a file, so that any console can go on from it."""
 
@@ -257,12 +265,14 @@ def choose(made, beam):
     return here
 
 
-def search(consoles, beam, hold_for, folder, way):
-    """Returns the pads that end the level, from the first console as it stands."""
+def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
+    """Returns the pads that end the level, from the first console as it stands. When he came no further
+    for `patience` choices, or every state is lost, this raises Stuck."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
     here = [Kept(start, Mario(consoles[0].step(0, 0)), [])]
-    guide = here[0]
+    guide = furthest = here[0]
+    since = 0
     free = queue.SimpleQueue()
     for console in consoles:
         free.put(console)
@@ -283,12 +293,17 @@ def search(consoles, beam, hold_for, folder, way):
                 guide = known.result()
                 made.append(guide)
             if not made:
-                raise SystemExit("every state was lost")
+                raise Stuck(furthest.pads)
             # Whichever counts down furthest got there first.
             for state in sorted((s for s in made if s.mario.ended), key=lambda s: s.mario.ended):
                 if survives(consoles[0], Mario(consoles[0].load_file(state.path))):
                     return state.pads
             here = choose(made, beam)
+            ahead = max(here, key=lambda s: s.mario.x)
+            if ahead.mario.x > furthest.mario.x:
+                furthest, since = ahead, layer
+            elif layer - since >= patience:
+                raise Stuck(furthest.pads)
             if way and guide not in here:
                 here.append(guide)
             for state in made:
@@ -298,7 +313,7 @@ def search(consoles, beam, hold_for, folder, way):
                 best = here[0].mario
                 print(f"{(layer + 1) * hold_for} frames: x {best.x:#x} y {best.y:#x}, "
                       f"{len(here)} states" + (f", {here[0].along} along, the movie {guide.along}" if way else ""), flush=True)
-    raise SystemExit("the level was not finished")
+    raise Stuck(furthest.pads)
 
 
 def finish(console, pads, movie, pictures=None):
@@ -350,7 +365,10 @@ def main():
     way = route(console, options.along) if options.along else None
     console.load(1)
     with tempfile.TemporaryDirectory() as folder:
-        pads = search(consoles, options.beam, options.hold, folder, way)
+        try:
+            pads = search(consoles, options.beam, options.hold, folder, way)
+        except Stuck as stuck:
+            raise SystemExit(f"{stuck}; the furthest place was {len(stuck.pads)} frames into the level")
     print(f"the goal is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
     console.load(1)
     finish(console, pads, options.movie, options.pictures)

@@ -143,11 +143,28 @@ world as above and then the levels below, back to the map with 7E1F2E at 10.
 | Donut Ghost House | 2898 | 2796 |
 | Donut Plains 3 | 3528 | 2688 |
 | Donut Plains 4 | 2898 | 2592 |
-| Morton's Castle, with the fight | 8280, in six runs one after another | |
+| Morton's Castle, with the fight | 8280, in six runs one after another | 8280 |
 
     snesbreaker run ROM --movie tools/smw/donut-plains.sbm --frames 47141 --peek 0100 --peek 1F2E
 
 ends with 0E, the map, and 0A.
+
+### Vanilla Dome
+
+`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 52133 frames from power on, and ends on the map with
+7E1F2E at 11. The way into the dome is one the game walks by itself; it then asks whether to save.
+
+| Level | first way | after `play.py --along`, `--beam 24` |
+|---|---:|---:|
+| Vanilla Dome 1 | 4307 | 3720 |
+
+Behind the first pipe is a stretch of ground on the second layer. It begins to sink when Mario touches it,
+soon by half a dot a frame, and it does not come up again unless he goes back to the start. So he has to run
+across. The explorer alone came 1310 dots far in 300 seconds: it presses buttons at random and is slow.
+The beam search crossed in 624 frames, found in about 20 seconds, and then stood before a wall for good.
+So the explorer now begins with the beam search, and explores from the places on that way.
+From behind the first pipe the two together found the goal in 174 seconds.
+To count a full run as a place of its own was tried too, and came less far, 1044 dots.
 
 ### Doors, vines and switches
 
@@ -175,7 +192,8 @@ runs, and the way out is up a vine that grows only on the second visit to a room
 - **To count less in the air.** Places in the air are four blocks. With one block, most tries went to places
   where he was falling: from the top of the shaft the door was not found in 500 seconds, and then in 30.
 
-A run that finds no way writes a movie up to the furthest place, and `--after` that movie goes on from there.
+A run that finds no way writes a movie up to the furthest place that is safe, one with four tries or more of
+which at most half ended in his death, and `--after` that movie goes on from there.
 In a long level several short runs in a row are quicker than one long one, which drowns in old places.
 
 It left the ghost house after 2898 frames, found in about 18 minutes. The order of the rooms was looked up,
