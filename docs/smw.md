@@ -295,6 +295,43 @@ the way was known, the beam found one that has him through the wall some 1100 fr
 For the beam, where the head of the snake is belongs to which part of the level it is, or a spot below the snake's
 upper track passes for one of the lower track, thousands of frames away.
 
+### Bowser
+
+`tools/smw/whole-game.sbm` plays the game from power on to the credits in 197319 frames, about 55 minutes: `valley.sbm`,
+then the front door of Bowser's castle and Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
+96 exits, as Bowser's castle does not count as one. It is a way through, and says nothing about the best time.
+
+| Part | first way | shortened |
+|---|---:|---:|
+| Front door to the roof | 5101 | 3342 |
+| The fight, to his last hit | 8031 | 8451 |
+
+The two fights begin from different arrivals on the roof, so the better half of each cannot be joined. Together the
+second pair is 1434 frames shorter, and that is the one in the movie. Two more runs of the same tool took 8509 and 9041.
+
+The way inside goes from the hall through one of its doors, from the second hall through another, and across one
+last long room to the roof. There `explore.py` gets nowhere, as there is nowhere to go, so the fight has a tool of its
+own, which takes about 15 minutes:
+
+    python3 -I tools/smw/bowser.py BINARY ROM MOVIE --after ROOF.sbm
+
+What it reads, as seen in the fight, by the place of Bowser's sprite, of kind A0:
+
+| Address | Meaning |
+|---|---|
+| 187B + place | hits left in this round, from 2; at 0 in the third he is beaten |
+| 151C + place | what he does: 7, 8 and 9 the three rounds, 1 just hit for the second time, 3 away while the flames fall, 2 coming back |
+| 1534 + place | goes up while he flies about in the first round |
+
+The Mechakoopas are of kind A2, with 9 at 14C8 when they lie on their backs, 0B when Mario carries them; the steel
+ball is A1, the flames are 33, and the mushroom thrown before the next round is 74. A hit needs Mario to jump on a Mechakoopa,
+pick it up, and let go of Y with up held under Bowser. The search is told only which of these situations is worth
+more, and presses buttons at random.
+
+Two mistakes in how it chose are worth knowing. When only states without a Mechakoopa got credit for being later, it
+turned away from every state that had one. And with one state for each 120 frames it did not live through the
+flames, as whoever stood in the wrong place first held the only seat; with 24 frames it took seconds.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch

@@ -47,7 +47,9 @@ The sound unit's 64-byte boot ROM is not here. `--ipl FILE` takes a dump; withou
 for this project speaks the same protocol with slightly different timing.
 
 What an answer of `search` means, and what it does not, is in [docs/search.md](docs/search.md). The
-first game being worked on is Super Mario World: [docs/smw.md](docs/smw.md).
+first game being worked on is Super Mario World: [docs/smw.md](docs/smw.md). A movie found by
+search, `tools/smw/whole-game.sbm`, plays it from power on through Bowser to the credits, in 197319 frames. That is
+a way through, not a claim about the best time.
 
 ## Tests
 
