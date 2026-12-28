@@ -21,7 +21,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import A, B, DOWN, LEFT, RIGHT, UP, Y, Console
-from play import WATCHED, Mario, Stuck, after, finish, hold, menus, search, survives
+from play import WATCHED, Mario, Stuck, after, choose_goal, finish, hold, menus, search, survives
 
 STEP = 6          # frames between two looks at where he is
 SOON = 10         # looks: who dies within this many was as good as dead
@@ -50,8 +50,8 @@ class Place:
 def where(mario):
     """What makes two places differ. In front of a boss, where the boss is counts too, and how often he was hit,
     and so do moving walls, a raft, a P switch that runs and the things that lie about: a springboard helps
-    only where it is wanted."""
-    room = mario.room, mario.switched, mario.items, mario.hits
+    only where it is wanted. A key in his hands and being big open ways, so they count as another room."""
+    room = mario.room, mario.switched, mario.items, mario.hits, mario.has_key, mario.power != 0
     # In the air a place is four blocks. There are many such places, and fewer tries from them lead on.
     size = 32 if mario.in_air and not mario.climbs else 16
     return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft
@@ -221,11 +221,11 @@ def main():
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
-    options = parser.parse_args()
+    options = choose_goal(parser)
     consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
     for each in consoles:
         each.watch(*WATCHED)
-    marks = after(consoles[0], options.after) if options.after else menus(consoles[0])
+    marks = after(consoles[0], options.after, options.level) if options.after else menus(consoles[0])
     print(marks, flush=True)
     # A state in a slot, unlike one in a file, knows the way there, which `movie` needs.
     consoles[0].save(1)

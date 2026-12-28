@@ -208,6 +208,21 @@ In Ludwig's Castle a ceiling with spikes comes down, half a dot a frame, and the
 The explorer took 1500 frames for it and was crushed. The rush at the start could only go right; now it is tried to
 the right and then to the left, and to the left it came through in about 830 frames.
 
+### Forest of Illusion
+
+`tools/smw/forest.sbm` goes on from Ludwig's Castle, 108574 frames from power on, and ends on the map with 7E1F2E at
+15 hex, 21 exits. After Forest of Illusion 1 the count goes up only when the path opens, 65 frames after Mario is
+on the map.
+
+| Level | first way | after following it with a beam of 24 |
+|---|---:|---:|
+| Forest of Illusion 1 | 1944, in two runs | 1904 |
+| Forest of Illusion 2 | 4512, in one run | 4248 |
+
+The forest is a loop, and the way out is the secret exit of Forest of Illusion 3. With `--secret` both tools take only
+a keyhole for a goal (7E1434 counts while it takes him), and the gate for a loss. With `--level` they go to that level
+even if it is finished. For the explorer a key in Mario's hands, and being big, count as another room.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch

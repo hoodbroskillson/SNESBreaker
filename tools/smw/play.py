@@ -43,6 +43,7 @@ KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit,
 # Lemmy and Wendy (the first of these is 5 or 6) come out of pipes with two decoys, whose look is 8. They
 # count their hits elsewhere, and rise, stay and sink in phases.
 WHICH_KID, LOOK, PIPE_HITS, PHASE, DECOY = (0xC2, 12), (0x1528, 12), (0x1534, 12), (0x151C, 12), 8
+KEY, CARRIED, KEYHOLE = 0x80, 11, 0x1434    # the last counts while a keyhole takes him
 STANDING, WALKING, ASKING = 3, 4, 5    # on the map, and the last is the question whether to save
 WHICH_LEVEL, LEVELS, FINISHED = 0x13BF, (0x1EA2, 96), 0x80
 WITHOUT_GOAL = 0x28,    # Yoshi's house
@@ -50,7 +51,7 @@ MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
-           WHICH_KID, LOOK, PIPE_HITS, PHASE)
+           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE)
 DYING = 9
 
 LAYERS = 1200
@@ -58,7 +59,8 @@ SWIMMING = 400    # what it costs to be in the water, where he is slow and hard 
 
 
 class Mario:
-    """What the watched bytes say."""
+    """What the watched bytes say. If `secret` is set, only a keyhole is a goal, and the gate is as bad as death."""
+    secret = False
 
     def __init__(self, seen):
         self.mode, self.trigger = seen[0][0], seen[1][0]
@@ -69,6 +71,9 @@ class Mario:
         self.x = self.at + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
+        self.gate, self.keyhole = self.ended, seen[26][0]
+        self.ended = self.keyhole or (0 if self.secret else self.gate)
+        self.has_key = any(there == CARRIED and kind == KEY for kind, there in zip(seen[10], seen[15]))
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
         self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
         self.climbs = seen[17][0] != 0
@@ -95,7 +100,7 @@ class Mario:
         return self.kid
 
     def lost(self):
-        return self.trigger == DYING or self.mode == OVERWORLD
+        return self.trigger == DYING or self.mode == OVERWORLD or self.secret and self.gate and not self.keyhole
 
     def between(self):
         """He went through a pipe or a door, and the next area is being loaded."""
@@ -155,9 +160,9 @@ def settle(console, pad):
     return None
 
 
-def travel(console):
-    """From the map into the nearest level that is not finished yet, by the fewest moves. A move is a
-    direction, or B, which enters a level or a pipe."""
+def travel(console, wanted=None):
+    """From the map into the nearest level that is not finished yet, or into the one that is wanted, by the
+    fewest moves. A move is a direction, or B, which enters a level or a pipe."""
     console.save(2)
     way = settle(console, 0)
     if way is None:
@@ -179,7 +184,8 @@ def travel(console):
                     continue
                 (mode,), (level,) = console.peek(MODE, WHICH_LEVEL)
                 here = tuple(console.peek(*MAP_PLACE))
-                if mode == LEVEL and not levels[level] & FINISHED and level not in WITHOUT_GOAL:
+                new = not levels[level] & FINISHED and level not in WITHOUT_GOAL
+                if mode == LEVEL and (new if wanted is None else level == wanted):
                     console.load(2)
                     console.drop(2)
                     for pad in way + pads:
@@ -188,12 +194,12 @@ def travel(console):
                 if mode != LEVEL and here not in seen:
                     seen.add(here)
                     places.append(keep(way + pads))
-    raise SystemExit("no level that is not finished can be reached on the map")
+    raise SystemExit("no such level can be reached on the map")
 
 
-def after(console, path):
-    """Plays a movie, and then, if Mario is on the map, enters the nearest level that
-    is not finished. In a level it also returns where he came into the room."""
+def after(console, path, wanted=None):
+    """Plays a movie, and then, if Mario is on the map, enters the wanted level, or
+    the nearest that is not finished. In a level it also returns where he came into the room."""
     console.watch(*WATCHED)
     room = door = None
     for first, second in read(path):
@@ -206,7 +212,7 @@ def after(console, path):
         return {"level": console.frames, "door": door}
     if mario.mode != OVERWORLD:
         raise SystemExit("that movie does not end on the map")
-    return {"level": travel(console)}
+    return {"level": travel(console, wanted)}
 
 
 def menus(console):
@@ -432,6 +438,15 @@ def finish(console, pads, movie, pictures=None):
     print(f"{console.frames} frames in {movie}")
 
 
+def choose_goal(parser):
+    """The options that both tools have for where to go. They are read here, so that all of Mario knows."""
+    parser.add_argument("--level", type=lambda text: int(text, 16), help="the level's number (7E13BF), in hex")
+    parser.add_argument("--secret", action="store_true", help="only a keyhole counts as the goal")
+    options = parser.parse_args()
+    Mario.secret = options.secret
+    return options
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("binary")
@@ -443,13 +458,13 @@ def main():
     parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--pictures", help="a folder for pictures, outside the repository")
-    options = parser.parse_args()
+    options = choose_goal(parser)
     began = time.time()
     consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
     for each in consoles:
         each.watch(*WATCHED)
     console = consoles[0]
-    print(after(console, options.after) if options.after else menus(console), flush=True)
+    print(after(console, options.after, options.level) if options.after else menus(console), flush=True)
     console.save(1)
     way = route(console, options.along) if options.along else None
     console.load(1)
