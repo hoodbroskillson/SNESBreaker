@@ -212,20 +212,30 @@ class Explorer:
                           *(far for far, _ in self.reached.values()), flush=True)
         return self.found
 
+    def lives(self, place):
+        """Whether he can live on from here: in two of eight tries at random he does for five seconds. Ground can
+        look safe and sink into lava."""
+        console, dice, lived = self.consoles[0], random.Random(self.seed), 0
+        for _ in range(8):
+            mario = Mario(console.load_file(place.path))
+            for _ in range(300 // (3 * STEP)):
+                pad = dice.choices(*zip(*(ON_VINE if mario.climbs else PADS)))[0]
+                mario, _ = hold(console, list(pad) * (3 * STEP // 2) if isinstance(pad, tuple) else [pad] * 3 * STEP)
+                if mario.lost():
+                    break
+            lived += not mario.lost()
+            if lived == 2:
+                return True
+        return False
+
     def furthest(self):
-        """The way to the furthest safe place of the room that was found last: on the ground, and with at least
-        four tries, no more than half of them ending in his death. With fewer tries he may be just above the
-        lava, so then he has to stand there for two seconds. If that room has none, this looks in the room
-        before it."""
-        console = self.consoles[0]
+        """The way to the furthest place on the ground of the room that was found last, from which he can live on.
+        If that room has none, this looks in the room before it."""
         for room in reversed(self.doors):
             likely = [p for key, p in self.places.items() if key[0][0] == room
                       and p.worth > 1 and p.deaths * 2 <= p.tries]
             for place in sorted(likely, key=lambda p: -p.far):
-                if place.tries >= 4:
-                    return place.pads
-                console.load_file(place.path)
-                if not any(Mario(console.play([0] * STEP)).lost() for _ in range(120 // STEP)):
+                if self.lives(place):
                     return place.pads
         return []
 
