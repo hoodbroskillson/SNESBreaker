@@ -234,9 +234,12 @@ class Explorer:
         for room in reversed(self.doors):
             likely = [p for key, p in self.places.items() if key[0][0] == room
                       and p.worth > 1 and p.deaths * 2 <= p.tries]
+            nearer = float("inf")
             for place in sorted(likely, key=lambda p: -p.far):
-                if self.lives(place):
-                    return place.pads
+                if place.far < nearer:
+                    if self.lives(place):
+                        return place.pads
+                    nearer = place.far - 8    # those right beside it would most likely fail too
         return []
 
 
