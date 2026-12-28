@@ -210,8 +210,8 @@ the right and then to the left, and to the left it came through in about 830 fra
 
 ### Forest of Illusion
 
-`tools/smw/forest.sbm` goes on from Ludwig's Castle, 112938 frames from power on, and ends on the map with 7E1F2E at
-16 hex, 22 exits. After Forest of Illusion 1 the count goes up only when the path opens, 65 frames after Mario is
+`tools/smw/forest.sbm` goes on from Ludwig's Castle to the end of Roy's Castle, 121058 frames from power on, and ends
+on the map with 7E1F2E at 17 hex, 23 exits. After Forest of Illusion 1 the count goes up only when the path opens, 65 frames after Mario is
 on the map.
 
 | Level | first way | after following it with a beam of 24 |
@@ -219,6 +219,7 @@ on the map.
 | Forest of Illusion 1 | 1944, in two runs | 1904 |
 | Forest of Illusion 2 | 4512, in one run | 4248 |
 | Forest of Illusion 3, secret exit | 3598, joined from three searches | 3592 |
+| Roy's Castle | 6066, in two runs | 5206, the fight searched anew |
 
 The forest is a loop, and the way out is the secret exit of Forest of Illusion 3. With `--secret` both tools take only
 a keyhole for a goal (7E1434 counts while it takes him), and the gate for a loss. With `--level` they go to that level
@@ -230,6 +231,17 @@ of ground, since pipes look like any other ground to it. The beam that follows a
 And it tells rooms apart by where their data is in the ROM: a bonus room in the middle of this level has the same
 coordinates as the cave, and the beam took being there for being nearly done. The spin jump itself was found by hand,
 as was the frame on which he goes down the pipe.
+
+Roy's Castle is crossed on a row of blocks that crawls over lava and spikes, building itself in front and vanishing
+behind. To the tools it is two sprites of kind B1, the head with 0 at 7E151C and the tail. For the explorer, where the
+head is counts as part of a place, and each block that it crawls counts as 16 pixels on the way, as its path winds.
+That holds only while Mario is within 112 pixels of the head. The first version counted every block, and so held a
+safe ledge from which the row had gone on without him for the best place of all.
+
+A castle is shortened in two parts. The beam of `play.py --along` is good up to the boss's room and poor in it: a state
+that stands next to Roy counts for as much as one that hits him, and the 466 frames gained on the way were gone before
+the third hit. So `--to-last-room` stops at the door, and explore.py fights from there. Four seeds of 150 seconds at
+most gave fights of 1224, 1530, 1512 and 1620 frames, where the first one found had taken 1618.
 
 ### Doors, vines and switches
 

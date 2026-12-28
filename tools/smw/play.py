@@ -8,6 +8,8 @@ level that is not finished. It finds the way there on the map by trying the dire
 With --along it does not look for the ones furthest to the right but for the ones furthest along the
 way of that movie, one that explore.py found. It has to be a movie that begins as this one does.
 That movie's own state is always among those kept, so what comes out is no slower.
+In a fight it does not know what helps, so for a castle --to-last-room stops at the boss's door, and explore.py goes
+on from there with --after, with several seeds, as each finds another fight.
 
 It writes a movie of button presses, for `snesbreaker run ROM --movie MOVIE`. The search is a beam
 search: from each state kept, every choice is held for some frames, and of the states that come of
@@ -39,6 +41,7 @@ RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
 SOLID = 0x80    # of SCREEN: Mario can stand on the second layer, and it can crush him
+SCREENS = 0x14E0, 12    # the high bytes of the sprites' x
 SNAKE, SPRITE_Y = 0xB1, (0xD8, 12)    # the head and the tail of a row of blocks that crawls over lava
 KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit, if it counts that
 # Lemmy and Wendy (the first of these is 5 or 6) come out of pipes with two decoys, whose look is 8. They
@@ -52,7 +55,7 @@ MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
-           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y)
+           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS)
 DYING = 9
 
 LAYERS = 1200
@@ -94,10 +97,16 @@ class Mario:
         # Where the raft is, seen from Mario, in steps of 32 pixels; it goes on without him.
         self.raft = min(((x - self.at + 128) % 256 // 32 for kind, there, x in zip(seen[10], seen[15], seen[11])
                          if there and kind == RAFT), default=None)
-        # The block where the head of the snake is. Its phase is 0, the tail's is not.
-        self.snake = next(((seen[11][n] // 16, seen[27][n] // 16) for n in range(12)
+        # The block where the head of the snake is, and whether he is near it. Its phase is 0, the tail's is not.
+        self.snake = next(((seen[11][n] // 16 + 16 * seen[28][n], seen[27][n] // 16) for n in range(12)
                            if seen[15][n] and seen[10][n] == SNAKE and seen[25][n] == 0), None)
+        self.rides = self.snake is not None and abs(self.snake[0] * 16 - self.at) <= 112
         self.items, self.lying = frozenset(kind for kind, _ in lying), frozenset(lying)
+
+    @property
+    def part(self):
+        """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one."""
+        return self.room, self.hits
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -294,13 +303,14 @@ class Route:
     def __init__(self, places, pads):
         self.pads = pads
         self.last = {}
-        for i, (room, x, y) in enumerate(places):
-            self.last[room, x // self.NEAR, y // self.NEAR] = i + 1
+        self.last_room = places[-1][0][0] if places[-1][0][0] != places[0][0][0] else None
+        for i, (part, x, y) in enumerate(places):
+            self.last[part, x // self.NEAR, y // self.NEAR] = i + 1
 
     def along(self, mario, before):
         """How many frames that movie takes to come as far as this. Away from it, less and less."""
         x, y = mario.x // self.NEAR, mario.y // self.NEAR
-        return max([before - 20] + [self.last.get((mario.room, x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
+        return max([before - 20] + [self.last.get((mario.part, x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
 
 
 def read(path):
@@ -316,7 +326,9 @@ def route(console, path):
         pads.append(first)
         if mario.lost() or mario.ended:
             break
-        places.append((mario.room, mario.x, mario.y))
+        places.append((mario.part, mario.x, mario.y))
+    if mario.lost() or not mario.ended:
+        raise SystemExit(f"the movie to follow does not end this level; from here it goes on for {len(pads)} frames")
     return Route(places, pads)
 
 
@@ -362,9 +374,10 @@ def mirror(pads):
     return [pad & ~(LEFT | RIGHT) | (LEFT if pad & RIGHT else 0) | (RIGHT if pad & LEFT else 0) for pad in pads]
 
 
-def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1):
-    """Returns the pads that end the level, from the first console as it stands. When he came no further
-    for `patience` choices, or every state is lost, this raises Stuck. `toward` is 1 to run right, and -1 to run left."""
+def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, into=None):
+    """Returns the pads that end the level, or that lead into the room `into` if that is given, from the first
+    console as it stands. When he came no further for `patience` choices, or every state is lost, this raises
+    Stuck. `toward` is 1 to run right, and -1 to run left."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
     here = [Kept(start, Mario(consoles[0].step(0, 0)), [], 0, toward)]
@@ -393,6 +406,9 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1):
                 made.append(guide)
             if not made:
                 raise Stuck(furthest.pads)
+            there = [s for s in made if s.mario.room == into]
+            if there:
+                return min(there, key=lambda s: len(s.pads)).pads
             # Whichever counts down furthest got there first.
             for state in sorted((s for s in made if s.mario.ended), key=lambda s: s.mario.ended):
                 if survives(consoles[0], Mario(consoles[0].load_file(state.path))):
@@ -460,6 +476,7 @@ def main():
     parser.add_argument("movie")
     parser.add_argument("--after", help="a movie to go on from")
     parser.add_argument("--along", help="a movie whose way through the level to follow")
+    parser.add_argument("--to-last-room", action="store_true", help="with --along: stop where its last room begins")
     parser.add_argument("--beam", type=int, default=10, help="how many states to keep")
     parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -476,12 +493,19 @@ def main():
     console.load(1)
     with tempfile.TemporaryDirectory() as folder:
         try:
-            pads = search(consoles, options.beam, options.hold, folder, way)
+            into = way.last_room if way and options.to_last_room else None
+            pads = search(consoles, options.beam, options.hold, folder, way, into=into)
         except Stuck as stuck:
             raise SystemExit(f"{stuck}; the furthest place was {len(stuck.pads)} frames into the level")
-    print(f"the goal is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
+    print(f"the {'last room' if into else 'goal'} is {len(pads)} frames into the level; {time.time() - began:.0f} s", flush=True)
     console.load(1)
-    finish(console, pads, options.movie, options.pictures)
+    if into:
+        console.play(pads)
+        while Mario(console.step(0)).between():
+            pass
+        console.movie(options.movie)
+    else:
+        finish(console, pads, options.movie, options.pictures)
     for each in consoles:
         each.close()
 

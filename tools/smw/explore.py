@@ -95,10 +95,14 @@ class Explorer:
         self.rooms.setdefault(room, 0)
         x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
         far = max(abs(mario.at - x), abs(mario.y - y)) + 16 * ridden
+        # If it went on without him, he is lost, however safe it is there.
+        behind = ridden > 0 and mario.snake and not mario.rides
+        if behind:
+            far = 0
         if far > self.reached.get(room, (-16, 0))[0] + 15:
             self.reached[room] = far, time.time()
         place = Place(path, pads, far, ridden)
-        place.worth = 3 if mario.climbs or not mario.in_air else 1
+        place.worth = 0.1 if behind else 3 if mario.climbs or not mario.in_air else 1
         return place
 
     def note(self, console, mario, pads, ridden=0):
@@ -153,7 +157,7 @@ class Explorer:
                     break
                 if mario.room != before.room:
                     ridden = 0
-                elif mario.snake and before.snake and mario.snake != before.snake:
+                elif mario.rides and before.snake and mario.snake != before.snake:
                     ridden += 1
                 self.note(console, mario, pads, ridden)
 
@@ -208,12 +212,18 @@ class Explorer:
     def furthest(self):
         """The way to the furthest safe place of the room that was found last: on the ground, and with at least
         four tries, no more than half of them ending in his death. With fewer tries he may be just above the
-        lava. If that room has none, this looks in the room before it."""
+        lava, so then he has to stand there for two seconds. If that room has none, this looks in the room
+        before it."""
+        console = self.consoles[0]
         for room in reversed(self.doors):
-            safe = [p for key, p in self.places.items() if key[0][0] == room
-                    and p.worth > 1 and p.tries >= 4 and p.deaths * 2 <= p.tries]
-            if safe:
-                return max(safe, key=lambda p: p.far).pads
+            likely = [p for key, p in self.places.items() if key[0][0] == room
+                      and p.worth > 1 and p.deaths * 2 <= p.tries]
+            for place in sorted(likely, key=lambda p: -p.far):
+                if place.tries >= 4:
+                    return place.pads
+                console.load_file(place.path)
+                if not any(Mario(console.play([0] * STEP)).lost() for _ in range(120 // STEP)):
+                    return place.pads
         return []
 
 
