@@ -133,8 +133,8 @@ movie here does.
 
 ### Donut Plains
 
-`tools/smw/donut-plains.sbm` goes on from there without a break, 36323 frames from power on: through the first
-world as above and then the levels below, back to the map with 7E1F2E at 9.
+`tools/smw/donut-plains.sbm` goes on from there without a break, 47141 frames from power on: through the first
+world as above and then the levels below, back to the map with 7E1F2E at 10.
 
 | Level | `explore.py` | after `play.py --along`, `--beam 36` |
 |---|---:|---:|
@@ -143,12 +143,11 @@ world as above and then the levels below, back to the map with 7E1F2E at 9.
 | Donut Ghost House | 2898 | 2796 |
 | Donut Plains 3 | 3528 | 2688 |
 | Donut Plains 4 | 2898 | 2592 |
+| Morton's Castle, with the fight | 8280, in six runs one after another | |
 
-Morton's Castle, which ends this world, is not beaten yet.
+    snesbreaker run ROM --movie tools/smw/donut-plains.sbm --frames 47141 --peek 0100 --peek 1F2E
 
-    snesbreaker run ROM --movie tools/smw/donut-plains.sbm --frames 36323 --peek 0100 --peek 1F2E
-
-ends with 0E, the map, and 09.
+ends with 0E, the map, and 0A.
 
 ### Doors, vines and switches
 
@@ -171,6 +170,10 @@ runs, and the way out is up a vine that grows only on the second visit to a room
   are part of Mario's place. The way matters: without it a slab that comes looked like one that leaves, so
   waiting led to places that were known, and the last slab, which shows only for a moment, was never met.
 - **To mind where things lie**, a springboard above all.
+- **To see that a boss was hit.** Morton takes three. The sprite's count at 7E1626 makes a new room of each
+  hit, and the fight then took 35 seconds to find instead of not being found in eight minutes.
+- **To count less in the air.** Places in the air are four blocks. With one block, most tries went to places
+  where he was falling: from the top of the shaft the door was not found in 500 seconds, and then in 30.
 
 A run that finds no way writes a movie up to the furthest place, and `--after` that movie goes on from there.
 In a long level several short runs in a row are quicker than one long one, which drowns in old places.

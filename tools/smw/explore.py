@@ -2,8 +2,8 @@
 
     python3 -I tools/smw/explore.py BINARY ROM MOVIE [--after MOVIE] [--seconds N] [--seed N]
 
-It keeps one state for each place of the level that Mario has reached, a place being one block, on the
-ground or in the air. Again and again it goes back to one of them, sooner to those that were tried
+It keeps one state for each place of the level that Mario has reached, a place being one block on the
+ground, or four in the air. Again and again it goes back to one of them, sooner to those that were tried
 less often, are further from where he came into the room (as long as that leads on), or seldom end in his death, and
 presses buttons at random for a while. Rooms take turns, newer ones oftener, and a door back to a known room
 leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
@@ -46,10 +46,13 @@ class Place:
 
 
 def where(mario):
-    """What makes two places differ. In front of a boss, where the boss is counts too, and so do moving
-    walls, a P switch that runs and the things that lie about: a springboard helps only where it is wanted."""
-    room = mario.room, mario.switched, mario.items
-    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss(), mario.walls, mario.lying
+    """What makes two places differ. In front of a boss, where the boss is counts too, and how often he was hit,
+    and so do moving walls, a P switch that runs and the things that lie about: a springboard helps only where
+    it is wanted."""
+    room = mario.room, mario.switched, mario.items, mario.hits
+    # In the air a place is four blocks. There are many such places, and fewer tries from them lead on.
+    size = 32 if mario.in_air and not mario.climbs else 16
+    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying
 
 
 class Explorer:
@@ -75,9 +78,9 @@ class Explorer:
         # Where 40 tries led to nothing better, he is stuck, and that no longer counts as the furthest.
         furthest = max([0] + [p.far for p in places if p.tries < 40 and p.deaths * 2 <= p.tries + 1])
         # The way out may be near the way in. So the longer it is since he came further in this room, the
-        # more picks do not care how far a place is, up to half of them.
+        # more picks do not care how far a place is, up to a quarter of them.
         _, since = self.reached[room]
-        if dice.random() < min(0.5, (time.time() - since) / 120):
+        if dice.random() < min(0.25, (time.time() - since) / 240):
             furthest = 0
         weights = [p.weight(furthest) for p in places]
         place = dice.choices(places, weights)[0]
@@ -88,7 +91,7 @@ class Explorer:
         """A new place, and what it says of its room."""
         self.rooms.setdefault(room, 0)
         x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
-        far = abs(mario.at - x) + abs(mario.y - y)
+        far = max(abs(mario.at - x), abs(mario.y - y))
         if far > self.reached.get(room, (-16, 0))[0] + 15:
             self.reached[room] = far, time.time()
         place = Place(path, pads, far)
@@ -112,9 +115,10 @@ class Explorer:
                 # A shorter way there gives it new worth. Another state for a worn place does not.
                 share = 2 if len(pads) < len(old.pads) else 1
                 place.tries, place.deaths = old.tries // share, old.deaths // share
+            replaced = self.places.get(key)    # another thread may have been here since
             self.places[key] = place
-            if old:
-                self.dropped.append(old.path)
+            if replaced:
+                self.dropped.append(replaced.path)
                 if len(self.dropped) > 100:
                     os.remove(self.dropped.popleft())
 
@@ -127,6 +131,9 @@ class Explorer:
             mario = Mario(console.load_file(path))
             # The first thing to try on a new piece of ground is whether there is a door.
             pad, left = (UP, 1) if new and not mario.in_air else (0, 0)
+            # And where walls move, it can be worth it to stand and wait.
+            if not left and mario.walls and not mario.in_air and dice.random() < 0.2:
+                left = SPAN
             for look in range(SPAN):
                 if left == 0:
                     choices, odds = zip(*(ON_VINE if mario.climbs else PADS))

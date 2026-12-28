@@ -37,11 +37,11 @@ ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
 SOLID = 0x80    # of SCREEN: Mario can stand on the second layer, and it can crush him
+KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit, if it counts that
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
-           SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT)
-KOOPA_KID = 0x29
+           SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS)
 DYING = 9
 
 LAYERS = 1200
@@ -63,6 +63,7 @@ class Mario:
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
         self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
         self.climbs = seen[17][0] != 0
+        self.hits = sum(n for kind, n, there in zip(seen[10], seen[21], seen[15]) if there and kind == KOOPA_KID)
         # Where the moving walls are, in steps of 32 pixels, and which way they go, if this room has any.
         # Without the way, a wall that comes would pass for one that leaves, and waiting would lead nowhere.
         self.walls = None
