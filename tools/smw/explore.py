@@ -4,7 +4,7 @@
 
 It keeps one state for each place of the level that Mario has reached, a place being one block, on the
 ground or in the air. Again and again it goes back to one of them, sooner to those that were tried
-less often, are further right in their room (this for half of the tries), or seldom end in his death, and
+less often, are further right in their room (as long as that leads on), or seldom end in his death, and
 presses buttons at random for a while. Rooms take turns, newer ones oftener, and a door back to a known room
 leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
 finishes the level, slowly: `play.py --along MOVIE` makes it faster.
@@ -58,6 +58,7 @@ class Explorer:
         self.lock = threading.Lock()
         self.places = {}
         self.rooms = {}      # for each room, in the order found, how often it was picked
+        self.reached = {}    # for each room, how far right he came, and when
         self.names = 0
         self.found = None
 
@@ -69,8 +70,10 @@ class Explorer:
         places = [place for key, place in self.places.items() if key[0] == room]
         # Where 40 tries led to nothing better, he is stuck, and that no longer counts as the furthest.
         furthest = max([0] + [p.x for p in places if p.tries < 40 and p.deaths * 2 <= p.tries + 1])
-        # The way out may be on the left, so every other pick does not care how far right a place is.
-        if dice.random() < 0.5:
+        # The way out may be on the left. So the longer it is since he came further right in this room, the
+        # more picks do not care how far right a place is, up to half of them.
+        _, since = self.reached[room]
+        if dice.random() < min(0.5, (time.time() - since) / 120):
             furthest = 0
         weights = [p.weight(furthest) for p in places]
         place = dice.choices(places, weights)[0]
@@ -96,6 +99,8 @@ class Explorer:
                 place.tries, place.deaths = old.tries // share, old.deaths // share
             self.places[key] = place
             self.rooms.setdefault(key[0], 0)
+            if place.x > self.reached.get(key[0], (-1000, 0))[0] + 15:
+                self.reached[key[0]] = place.x, time.time()
 
     def work(self, number):
         console, dice = self.consoles[number], random.Random(self.seed * 1000 + number)
@@ -129,6 +134,7 @@ class Explorer:
         mario = Mario(console.step(0, 0))
         self.places[where(mario)] = Place(start, [], mario)
         self.rooms[where(mario)[0]] = 0
+        self.reached[where(mario)[0]] = mario.at, time.time()
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
             thread.start()
