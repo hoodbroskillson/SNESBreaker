@@ -151,12 +151,13 @@ ends with 0E, the map, and 0A.
 
 ### Vanilla Dome
 
-`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 52133 frames from power on, and ends on the map with
-7E1F2E at 11. The way into the dome is one the game walks by itself; it then asks whether to save.
+`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 56600 frames from power on, and ends on the map with
+7E1F2E at 12. The way into the dome is one the game walks by itself; it then asks whether to save.
 
 | Level | first way | after `play.py --along`, `--beam 24` |
 |---|---:|---:|
 | Vanilla Dome 1 | 4307 | 3720 |
+| Vanilla Dome 2 | 4932, in one run | 3352 |
 
 Behind the first pipe is a stretch of ground on the second layer. It begins to sink when Mario touches it,
 soon by half a dot a frame, and it does not come up again unless he goes back to the start. So he has to run
