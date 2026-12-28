@@ -169,7 +169,10 @@ runs, and the way out is up a vine that grows only on the second visit to a room
 - **To see moving walls.** There, slabs slide to and fro in about 1080 frames, and the way up is open only at
   times. Where 7E005B says that the second layer is solid, its place is part of Mario's place.
 
-Then it left the house after 2898 frames, found in about 18 minutes. The order of the rooms was looked up,
+A run that finds no way writes a movie up to the furthest place, and `--after` that movie goes on from there.
+In a long level several short runs in a row are quicker than one long one, which drowns in old places.
+
+It left the ghost house after 2898 frames, found in about 18 minutes. The order of the rooms was looked up,
 to see what kept the search from the way out; the search is not told any of it.
 
 A goal counts only if Mario, with all buttons let go, then leaves the level alive. Without that check the

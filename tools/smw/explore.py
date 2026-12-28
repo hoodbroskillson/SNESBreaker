@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import A, B, DOWN, LEFT, RIGHT, UP, Y, Console
@@ -52,7 +53,7 @@ def where(mario):
 
 
 class Explorer:
-    def __init__(self, consoles, folder, seconds, seed):
+    def __init__(self, consoles, folder, seconds, seed, door=None):
         self.consoles, self.folder, self.seed = consoles, folder, seed
         self.until = time.time() + seconds
         self.lock = threading.Lock()
@@ -61,6 +62,8 @@ class Explorer:
         self.doors = {}      # where he first came into each room
         self.reached = {}    # how far from there he came, and when
         self.names = 0
+        self.door = door     # where he came into the first room, if that was not here
+        self.dropped = deque()    # states not needed any more, but another thread may be about to load one
         self.found = None
 
     def pick(self, dice):
@@ -110,6 +113,10 @@ class Explorer:
                 share = 2 if len(pads) < len(old.pads) else 1
                 place.tries, place.deaths = old.tries // share, old.deaths // share
             self.places[key] = place
+            if old:
+                self.dropped.append(old.path)
+                if len(self.dropped) > 100:
+                    os.remove(self.dropped.popleft())
 
     def work(self, number):
         console, dice = self.consoles[number], random.Random(self.seed * 1000 + number)
@@ -141,6 +148,8 @@ class Explorer:
         start = os.path.join(self.folder, "0")
         console.save_file(start)
         mario = Mario(console.step(0, 0))
+        if self.door:
+            self.doors[mario.room] = self.door
         self.places[where(mario)] = self.place(where(mario)[0], start, [], mario)
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
@@ -155,13 +164,21 @@ class Explorer:
                           *(far for far, _ in self.reached.values()), flush=True)
         return self.found
 
+    def furthest(self):
+        """The way to the furthest place of the room that was found last, on the ground and with no more than
+        half of the tries from it ending in his death."""
+        room = list(self.doors)[-1]
+        here = [p for key, p in self.places.items() if key[0][0] == room]
+        good = [p for p in here if p.worth > 1 and p.tries and p.deaths * 2 <= p.tries]
+        return max(good or here, key=lambda p: p.far).pads
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("binary")
     parser.add_argument("rom")
     parser.add_argument("movie")
-    parser.add_argument("--after", help="a movie to go on from")
+    parser.add_argument("--after", help="a movie to go on from, ending on the map or in a level")
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -169,13 +186,19 @@ def main():
     consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
     for each in consoles:
         each.watch(*WATCHED)
-    print(after(consoles[0], options.after) if options.after else menus(consoles[0]), flush=True)
+    marks = after(consoles[0], options.after) if options.after else menus(consoles[0])
+    print(marks, flush=True)
     # A state in a slot, unlike one in a file, knows the way there, which `movie` needs.
     consoles[0].save(1)
     with tempfile.TemporaryDirectory() as folder:
-        pads = Explorer(consoles, folder, options.seconds, options.seed).run()
+        explorer = Explorer(consoles, folder, options.seconds, options.seed, marks.get("door"))
+        pads = explorer.run()
     if pads is None:
-        raise SystemExit("no way was found")
+        consoles[0].load(1)
+        for pad in explorer.furthest():
+            consoles[0].step(pad)
+        consoles[0].movie(options.movie)
+        raise SystemExit("no way was found; the movie ends at the furthest place, and --after can go on from it")
     print(f"the goal is {len(pads)} frames into the level", flush=True)
     consoles[0].load(1)
     finish(consoles[0], pads, options.movie)

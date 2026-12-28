@@ -108,11 +108,19 @@ def tap(console, mode):
 
 
 def after(console, path):
-    """Plays a movie, and then enters the level where Mario stands on the map."""
-    for first, second in read(path):
-        console.step(first, 1, second)
+    """Plays a movie, and then, if Mario is on the map, enters the level where he stands. In
+    a level it also returns where he came into the room."""
     console.watch(*WATCHED)
-    if Mario(console.watched).mode != OVERWORLD:
+    room = door = None
+    for first, second in read(path):
+        mario = Mario(console.step(first, 1, second))
+        if mario.mode != LEVEL:
+            room = None
+        elif mario.room != room:
+            room, door = mario.room, (mario.at, mario.y)
+    if mario.mode == LEVEL:
+        return {"level": console.frames, "door": door}
+    if mario.mode != OVERWORLD:
         raise SystemExit("that movie does not end on the map")
     return {"level": tap(console, LEVEL)}
 
