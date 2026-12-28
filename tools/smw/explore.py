@@ -252,9 +252,10 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         explorer = Explorer(consoles, folder, options.seconds, options.seed, marks.get("door"), options.aim)
         pads = explorer.run()
+        way = [] if pads else explorer.furthest()
     if pads is None:
         consoles[0].load(1)
-        for pad in explorer.furthest():
+        for pad in way:
             consoles[0].step(pad)
         consoles[0].movie(options.movie)
         raise SystemExit("no way was found; the movie ends at the furthest place, and --after can go on from it")
