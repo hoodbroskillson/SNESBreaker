@@ -268,6 +268,16 @@ further on. That showed the way, a spin jump off a line of ghosts at the platfor
 two runs of 240 seconds. A search of nothing but spin jumps from the floor below, with a random wait before them as
 the ghosts float on their own time, found it after 215 tries, in 89 seconds.
 
+### Sunken Ghost Ship and the Valley of Bowser
+
+`tools/smw/valley.sbm` goes on from Wendy's Castle, 151305 frames from power on so far, to the map after the Sunken
+Ghost Ship. The valley comes up out of the sea then, and only after that 7E1F2E goes to 1D hex, 29 exits: 1500 frames
+more show it.
+
+| Level | first way | after following it with a beam of 24 |
+|---|---:|---:|
+| Sunken Ghost Ship | 5694, in two runs | 5696, no better |
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch
