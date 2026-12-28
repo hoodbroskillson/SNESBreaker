@@ -189,7 +189,19 @@ was tried too, but a bubble floats in the gap, and in about 800 timings Mario me
 
 On the map the game walks Mario to a new level by itself, but not after Lemmy's Castle: there he has to go into a
 pipe and then up. So the tools search the map too, breadth first, and take the first level that 7E1EA2 + level
-does not show as finished. From Lemmy's Castle that finds Cheese Bridge Area (level 0F) in three seconds.
+does not show as finished. From Lemmy's Castle that finds Cheese Bridge Area (level 0F) in five seconds. For about 30 frames after Mario comes
+to stand the map does not listen to buttons: at first the search took that for a castle that cannot be entered,
+and walked back to Yoshi's House, which is never shown as finished and is now left out.
+
+### Twin Bridges
+
+`tools/smw/twin-bridges.sbm` goes on from Lemmy's Castle, 92144 frames from power on, and ends on the map with
+7E1F2E at 12 hex, 18 exits.
+
+| Level | first way | after following it with a beam of 24 |
+|---|---:|---:|
+| Cheese Bridge Area | 3918, in one run | 3920 |
+| Cookie Mountain | 2984, in two runs | 2920 |
 
 ### Doors, vines and switches
 

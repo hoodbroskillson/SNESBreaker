@@ -45,6 +45,7 @@ KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit,
 WHICH_KID, LOOK, PIPE_HITS, PHASE, DECOY = (0xC2, 12), (0x1528, 12), (0x1534, 12), (0x151C, 12), 8
 STANDING, WALKING, ASKING = 3, 4, 5    # on the map, and the last is the question whether to save
 WHICH_LEVEL, LEVELS, FINISHED = 0x13BF, (0x1EA2, 96), 0x80
+WITHOUT_GOAL = 0x28,    # Yoshi's house
 MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
@@ -131,15 +132,21 @@ def tap(console, mode):
 
 
 def settle(console, pad):
-    """Holds this pad for a moment on the map, and waits until Mario stands there again or is in a level, with
-    the question whether to save answered. Returns the pads, or None if that does not come."""
-    pads = []
+    """Presses this pad on the map until Mario sets off, and waits until he stands there again or is in a level,
+    with the question whether to save answered. For about 30 frames after he comes to stand the game does not
+    listen, so this goes on for 48. Returns the pads, or None if that does not come."""
+    pads, waits = [], pad != 0
     for number in range(900):
         (mode,), (state,) = console.peek(MODE, MAP_STATE)
-        if mode == LEVEL or number > 3 and mode == OVERWORLD and state == STANDING:
+        stands = mode == OVERWORLD and state == STANDING
+        waits = waits and stands and number < 48
+        if mode == LEVEL or number > 3 and stands and not waits:
             return pads
-        asked = mode == OVERWORLD and state == ASKING and console.frames % 8 < 2
-        pads.append(pad if number < 8 else B if asked else 0)
+        tapped = console.frames % 8 < 2
+        if waits:
+            pads.append(pad if tapped or pad != B else 0)
+        else:
+            pads.append(B if mode == OVERWORLD and state == ASKING and tapped else 0)
         console.step(pads[-1])
     return None
 
@@ -168,7 +175,7 @@ def travel(console):
                     continue
                 (mode,), (level,) = console.peek(MODE, WHICH_LEVEL)
                 here = tuple(console.peek(*MAP_PLACE))
-                if mode == LEVEL and not levels[level] & FINISHED:
+                if mode == LEVEL and not levels[level] & FINISHED and level not in WITHOUT_GOAL:
                     console.load(2)
                     console.drop(2)
                     for pad in way + pads:
