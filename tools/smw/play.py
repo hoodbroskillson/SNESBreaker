@@ -34,12 +34,13 @@ SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites
 ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's time
 SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
 ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
-CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is
+CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
+DRIFT = 0x144A, 4                                   # and this is how fast it moves
 SOLID = 0x80    # of SCREEN: Mario can stand on the second layer, and it can crush him
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
-           SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND)
+           SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT)
 KOOPA_KID = 0x29
 DYING = 9
 
@@ -62,9 +63,13 @@ class Mario:
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
         self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
         self.climbs = seen[17][0] != 0
-        # Where the moving walls are, in steps of 32 pixels, if this room has any.
-        self.walls = (seen[19][0] // 32, seen[19][2] // 32) if seen[18][0] & SOLID else None
-        self.items = frozenset(kind for kind, there in zip(seen[10], seen[15]) if there and kind in ITEMS)
+        # Where the moving walls are, in steps of 32 pixels, and which way they go, if this room has any.
+        # Without the way, a wall that comes would pass for one that leaves, and waiting would lead nowhere.
+        self.walls = None
+        if seen[18][0] & SOLID:
+            self.walls = seen[19][0] // 32, seen[19][2] // 32, seen[20][1] >> 7, seen[20][3] >> 7
+        lying = [(kind, x // 32) for kind, there, x in zip(seen[10], seen[15], seen[11]) if there and kind in ITEMS]
+        self.items, self.lying = frozenset(kind for kind, _ in lying), frozenset(lying)
 
     def boss(self):
         """Which block the boss of the castle is on, if there is one."""

@@ -167,7 +167,10 @@ runs, and the way out is up a vine that grows only on the second visit to a room
 - **To care how far he is from the way in**, not how far right: in Morton's Castle a room leads to the left,
   and another one straight up.
 - **To see moving walls.** There, slabs slide to and fro in about 1080 frames, and the way up is open only at
-  times. Where 7E005B says that the second layer is solid, its place is part of Mario's place.
+  times. Where 7E005B says that the second layer is solid, its place (7E001E) and the way it goes (7E144A)
+  are part of Mario's place. The way matters: without it a slab that comes looked like one that leaves, so
+  waiting led to places that were known, and the last slab, which shows only for a moment, was never met.
+- **To mind where things lie**, a springboard above all.
 
 A run that finds no way writes a movie up to the furthest place, and `--after` that movie goes on from there.
 In a long level several short runs in a row are quicker than one long one, which drowns in old places.

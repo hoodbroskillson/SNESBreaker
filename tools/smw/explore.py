@@ -47,9 +47,9 @@ class Place:
 
 def where(mario):
     """What makes two places differ. In front of a boss, where the boss is counts too, and so do moving
-    walls, a P switch that runs and the things that lie about, since they open other ways."""
+    walls, a P switch that runs and the things that lie about: a springboard helps only where it is wanted."""
     room = mario.room, mario.switched, mario.items
-    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss(), mario.walls
+    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss(), mario.walls, mario.lying
 
 
 class Explorer:
