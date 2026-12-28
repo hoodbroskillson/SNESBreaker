@@ -195,13 +195,18 @@ and walked back to Yoshi's House, which is never shown as finished and is now le
 
 ### Twin Bridges
 
-`tools/smw/twin-bridges.sbm` goes on from Lemmy's Castle, 92144 frames from power on, and ends on the map with
-7E1F2E at 12 hex, 18 exits.
+`tools/smw/twin-bridges.sbm` goes on from Lemmy's Castle, 99745 frames from power on, and ends on the map with
+7E1F2E at 13 hex, 19 exits.
 
 | Level | first way | after following it with a beam of 24 |
 |---|---:|---:|
 | Cheese Bridge Area | 3918, in one run | 3920 |
 | Cookie Mountain | 2984, in two runs | 2920 |
+| Ludwig's Castle, with the fight | 4722, in three runs | 4728 |
+
+In Ludwig's Castle a ceiling with spikes comes down, half a dot a frame, and the way is to the left for 2400 dots.
+The explorer took 1500 frames for it and was crushed. The rush at the start could only go right; now it is tried to
+the right and then to the left, and to the left it came through in about 830 frames.
 
 ### Doors, vines and switches
 

@@ -153,25 +153,26 @@ class Explorer:
                 self.note(console, mario, pads)
 
     def rush(self):
-        """Runs right with the search of play.py for as long as that leads on. It is good where he must be fast,
-        such as on ground that sinks, and bad at walls, so its way gives places to explore from. Returns
-        the pads if they already end the level."""
+        """Runs right, and then left, with the search of play.py for as long as that leads on. It is good where he
+        must be fast, such as on ground that sinks, and bad at walls, so its ways give places to explore from.
+        Returns the pads if they already end the level."""
         console = self.consoles[0]
         start = os.path.join(self.folder, "rush")
         console.save_file(start)
-        with tempfile.TemporaryDirectory() as folder:
-            try:
-                return search(self.consoles, BEAM, HOLD, folder, None, PATIENCE)
-            except Stuck as stuck:
-                way = stuck.pads
-        mario = Mario(console.load_file(start))
-        for first in range(0, len(way), STEP):
-            mario = Mario(console.play(way[first:first + STEP]))
-            if mario.lost() or mario.ended:
-                break
-            if not mario.between():
-                self.note(console, mario, way[:first + STEP])
-        console.load_file(start)
+        for toward in (1, -1):
+            console.load_file(start)
+            with tempfile.TemporaryDirectory() as folder:
+                try:
+                    return search(self.consoles, BEAM, HOLD, folder, None, PATIENCE, toward)
+                except Stuck as stuck:
+                    way = stuck.pads
+            console.load_file(start)
+            for first in range(0, len(way), STEP):
+                mario = Mario(console.play(way[first:first + STEP]))
+                if mario.lost() or mario.ended:
+                    break
+                if not mario.between():
+                    self.note(console, mario, way[:first + STEP])
         return None
 
     def run(self):

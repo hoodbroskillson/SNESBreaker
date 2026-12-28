@@ -101,9 +101,13 @@ class Mario:
         """He went through a pipe or a door, and the next area is being loaded."""
         return self.mode != LEVEL and not self.lost()
 
-    def score(self):
+    def ahead(self, toward):
+        """How far he is to the right, or with -1 to the left, where a later area counts as further."""
+        return self.x if toward > 0 else self.x - 2 * self.at
+
+    def score(self, toward):
         """How far he is, and a guess at what his speed and a full run meter are worth later."""
-        return self.x + 2 * self.x_speed + self.meter // 4
+        return self.ahead(toward) + 2 * toward * self.x_speed + self.meter // 4
 
     def cell(self):
         """States in one cell are nearly alike, so only one of them is kept."""
@@ -264,9 +268,11 @@ class Stuck(Exception):
 class Kept:
     """A state in a file, so that any console can go on from it."""
 
-    def __init__(self, path, mario, pads, along=0):
+    def __init__(self, path, mario, pads, along=0, toward=1):
+        """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
-        self.score = mario.score() if along == 0 else along * 4 + mario.x_speed - (SWIMMING if mario.swims else 0)
+        self.ahead = mario.ahead(toward)
+        self.score = mario.score(toward) if along == 0 else along * 4 + mario.x_speed - (SWIMMING if mario.swims else 0)
 
 
 class Route:
@@ -302,7 +308,7 @@ def route(console, path):
     return Route(places, pads)
 
 
-def expand(free, state, pads, path, way, known=False):
+def expand(free, state, pads, path, way, toward, known=False):
     """One choice from one state. Returns the state it leads to, unless he is lost."""
     console = free.get()
     try:
@@ -314,7 +320,7 @@ def expand(free, state, pads, path, way, known=False):
         if mario.lost():
             return None
         console.save_file(path)
-        return Kept(path, mario, state.pads + pads, way.along(mario, state.along) if way else 0)
+        return Kept(path, mario, state.pads + pads, way.along(mario, state.along) if way else 0, toward)
     finally:
         free.put(console)
 
@@ -331,7 +337,7 @@ def choose(made, beam):
             parts[part] += 1
             here.append(state)
     blocks = set()
-    for state in sorted(made, key=lambda s: -(s.along or s.mario.x)):
+    for state in sorted(made, key=lambda s: -(s.along or s.ahead)):
         block = state.mario.x // 16, state.mario.y // 16
         if len(here) < beam and not state.mario.in_air and block not in blocks and state not in here:
             blocks.add(block)
@@ -339,12 +345,17 @@ def choose(made, beam):
     return here
 
 
-def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
+def mirror(pads):
+    """The same with left and right changed over."""
+    return [pad & ~(LEFT | RIGHT) | (LEFT if pad & RIGHT else 0) | (RIGHT if pad & LEFT else 0) for pad in pads]
+
+
+def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1):
     """Returns the pads that end the level, from the first console as it stands. When he came no further
-    for `patience` choices, or every state is lost, this raises Stuck."""
+    for `patience` choices, or every state is lost, this raises Stuck. `toward` is 1 to run right, and -1 to run left."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
-    here = [Kept(start, Mario(consoles[0].step(0, 0)), [])]
+    here = [Kept(start, Mario(consoles[0].step(0, 0)), [], 0, toward)]
     guide = furthest = here[0]
     since, reached = 0, {}    # how far he came in each room, as a door may lead back to one
     free = queue.SimpleQueue()
@@ -354,12 +365,14 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
         for layer in range(LAYERS):
             jobs = [(state, pads) for state in here
                     for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for)]
-            tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way)
+            if toward < 0:
+                jobs = [(state, mirror(pads)) for state, pads in jobs]
+            tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way, toward)
                      for i, (state, pads) in enumerate(jobs)]
             known = None
             if way:
                 step = way.pads[layer * hold_for:(layer + 1) * hold_for]
-                known = pool.submit(expand, free, guide, step, os.path.join(folder, f"{layer}-guide"), way, True)
+                known = pool.submit(expand, free, guide, step, os.path.join(folder, f"{layer}-guide"), way, toward, True)
             made = [state for task in tasks if (state := task.result())]
             for state in here:
                 os.remove(state.path)
@@ -373,9 +386,10 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS):
                 if survives(consoles[0], Mario(consoles[0].load_file(state.path))):
                     return state.pads
             here = choose(made, beam)
-            ahead = max(here, key=lambda s: s.mario.x)
-            if ahead.mario.at > reached.get(ahead.mario.room, -1):
-                reached[ahead.mario.room] = ahead.mario.at
+            ahead = max(here, key=lambda s: s.ahead)
+            room, far = ahead.mario.room, toward * ahead.mario.at
+            if room not in reached or far > reached[room]:
+                reached[room] = far
                 furthest, since = ahead, layer
             elif layer - since >= patience:
                 raise Stuck(furthest.pads)
