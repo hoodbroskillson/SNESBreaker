@@ -131,6 +131,24 @@ there and it goes on from the movie, so the outcome is never slower than what it
 way of 1878 frames through this level to 1494 in 230 s, in a run that came to it at another moment than the
 movie here does.
 
+### Doors, vines and switches
+
+Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch
+runs, and the way out is up a vine that grows only on the second visit to a room. What the explorer needed:
+
+- **To know a room again.** It first counted each door as progress and went round in circles. Rooms are told
+  apart by the pointers at 7E00CE, to the list of sprites, and 7E0068, to the background. 7E0065, to the
+  layout, looks right but does not do: the game writes other things there during play, and different rooms
+  were taken for one.
+- **To tell states of a room apart**: whether a P switch runs, and which of springboard, P switch, vine and
+  key are about.
+- **To try doors.** They open only within a few pixels and in the frame in which up goes down. So one kind
+  of walk taps up in every other frame.
+- **Other buttons on a vine** than on the ground, mostly up.
+
+Then it left the house after 2898 frames, found in about 18 minutes. The order of the rooms was looked up,
+to see what kept the search from the way out; the search is not told any of it.
+
 A goal counts only if Mario, with all buttons let go, then leaves the level alive. Without that check the
 search followed the castle's movie to a win in 3584 frames in which he beat Iggy and fell into the lava:
 the game marks the end of the level, takes a life, and does not count the castle.

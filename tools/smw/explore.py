@@ -4,8 +4,9 @@
 
 It keeps one state for each place of the level that Mario has reached, a place being one block, on the
 ground or in the air. Again and again it goes back to one of them, sooner to those that were tried
-less often, are further right, or seldom end in his death, and presses buttons at random for a while. This is the idea
-of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
+less often, are further right in their room (this for half of the tries), or seldom end in his death, and
+presses buttons at random for a while. Rooms take turns, newer ones oftener, and a door back to a known room
+leads to known places. This is the idea of Go-Explore (Ecoffet and others, 2019, https://arxiv.org/abs/1901.10995). The movie it writes
 finishes the level, slowly: `play.py --along MOVIE` makes it faster.
 """
 import argparse
@@ -25,18 +26,29 @@ SOON = 10         # looks: who dies within this many was as good as dead
 WORN = 8          # tries from one state
 SPAN = 20         # looks before going back to another state
 PADS = [(RIGHT | Y, 6), (RIGHT | Y | B, 6), (LEFT | Y, 2), (LEFT | Y | B, 2), (0, 2), (B, 1), (RIGHT, 1),
-        (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1)]
+        (DOWN, 0.3), (UP, 1.5), (RIGHT | Y | A, 0.5), (RIGHT | UP | B, 1),
+        # A door opens only within a few pixels and when UP goes down, so these tap it on the way.
+        ((RIGHT | UP, RIGHT), 1), ((LEFT | UP, LEFT), 1)]
+ON_VINE = [(UP, 6), (LEFT, 1), (RIGHT, 1), (DOWN, 1), (LEFT | Y | B, 2), (RIGHT | Y | B, 2)]
 
 
 class Place:
-    def __init__(self, path, pads, x):
-        self.path, self.pads, self.x, self.tries, self.deaths = path, pads, x, 0, 0
+    def __init__(self, path, pads, mario):
+        self.path, self.pads, self.x, self.tries, self.deaths = path, pads, mario.at, 0, 0
+        self.worth = 3 if mario.climbs or not mario.in_air else 1
 
     def weight(self, furthest):
-        """More for a place tried less often, further on, and where he does not nearly always die soon,
-        as he does when he is already falling into a pit."""
+        """More for a place on the ground, tried less often, further on, and where he does not nearly always
+        die soon, as he does when he is already falling into a pit."""
         alive = (1 + self.tries - self.deaths) / (1 + self.tries)
-        return (1 + self.tries) ** -1.2 * alive ** 2 * 0.5 ** (max(0, furthest - self.x) / 160)
+        return self.worth * (1 + self.tries) ** -1.2 * alive ** 2 * 0.5 ** (max(0, furthest - self.x) / 160)
+
+
+def where(mario):
+    """What makes two places differ. In front of a boss, where the boss is counts too, and so do a P switch
+    that runs and the things that lie about, since they open other ways."""
+    room = mario.room, mario.switched, mario.items
+    return room, mario.at // 16, mario.y // 16, bool(mario.in_air), mario.boss()
 
 
 class Explorer:
@@ -45,14 +57,21 @@ class Explorer:
         self.until = time.time() + seconds
         self.lock = threading.Lock()
         self.places = {}
+        self.rooms = {}      # for each room, in the order found, how often it was picked
         self.names = 0
         self.found = None
 
     def pick(self, dice):
         """A place to go on from."""
-        places = list(self.places.values())
+        odds = [2 ** i / (1 + tries / 50) for i, tries in enumerate(self.rooms.values())]
+        room = dice.choices(list(self.rooms), odds)[0]
+        self.rooms[room] += 1
+        places = [place for key, place in self.places.items() if key[0] == room]
         # Where 40 tries led to nothing better, he is stuck, and that no longer counts as the furthest.
         furthest = max([0] + [p.x for p in places if p.tries < 40 and p.deaths * 2 <= p.tries + 1])
+        # The way out may be on the left, so every other pick does not care how far right a place is.
+        if dice.random() < 0.5:
+            furthest = 0
         weights = [p.weight(furthest) for p in places]
         place = dice.choices(places, weights)[0]
         place.tries += 1
@@ -60,8 +79,8 @@ class Explorer:
 
     def note(self, console, mario, pads):
         """Keeps the state if the place is new, or if he came there sooner, or if many tries from the
-        one kept led nowhere. In front of a boss, places differ by where the boss is as well."""
-        key = mario.x // 16, mario.y // 16, bool(mario.in_air), mario.boss()
+        one kept led nowhere. """
+        key = where(mario)
         with self.lock:
             old = self.places.get(key)
             if old and len(old.pads) <= len(pads) and (old.tries < WORN or old.tries % WORN):
@@ -70,27 +89,29 @@ class Explorer:
             path = os.path.join(self.folder, str(self.names))
         console.save_file(path)
         with self.lock:
-            place = Place(path, pads, mario.x)
+            place = Place(path, pads, mario)
             if old:
                 # A shorter way there gives it new worth. Another state for a worn place does not.
                 share = 2 if len(pads) < len(old.pads) else 1
                 place.tries, place.deaths = old.tries // share, old.deaths // share
             self.places[key] = place
+            self.rooms.setdefault(key[0], 0)
 
     def work(self, number):
         console, dice = self.consoles[number], random.Random(self.seed * 1000 + number)
-        choices, odds = zip(*PADS)
         while not self.found and time.time() < self.until:
             with self.lock:
                 place = self.pick(dice)
-                path, pads = place.path, place.pads
+                path, pads, new = place.path, place.pads, place.tries == 1
             mario = Mario(console.load_file(path))
-            pad, left = 0, 0
+            # The first thing to try on a new piece of ground is whether there is a door.
+            pad, left = (UP, 1) if new and not mario.in_air else (0, 0)
             for look in range(SPAN):
                 if left == 0:
+                    choices, odds = zip(*(ON_VINE if mario.climbs else PADS))
                     pad, left = dice.choices(choices, odds)[0], dice.choice((1, 1, 2, 3, 5, 8))
                 left -= 1
-                mario, played = hold(console, [pad] * STEP)
+                mario, played = hold(console, list(pad) * (STEP // 2) if isinstance(pad, tuple) else [pad] * STEP)
                 pads = pads + played
                 if mario.ended and not mario.lost() and survives(console, mario):
                     self.found = pads
@@ -106,7 +127,8 @@ class Explorer:
         start = os.path.join(self.folder, "0")
         console.save_file(start)
         mario = Mario(console.step(0, 0))
-        self.places[(mario.x // 16, mario.y // 16, False, None)] = Place(start, [], mario.x)
+        self.places[where(mario)] = Place(start, [], mario)
+        self.rooms[where(mario)[0]] = 0
         threads = [threading.Thread(target=self.work, args=(n,)) for n in range(len(self.consoles))]
         for thread in threads:
             thread.start()
@@ -116,8 +138,9 @@ class Explorer:
             if time.time() - began > 15:
                 began = time.time()
                 with self.lock:
-                    print(f"{len(self.places)} places, the furthest at x {max(p.x for p in self.places.values()):#x}",
-                          flush=True)
+                    most = {room: max(p.x for k, p in self.places.items() if k[0] == room) for room in self.rooms}
+                    print(f"{len(self.places)} places; the furthest x in each room:",
+                          *(f"{x:#x}" for x in most.values()), flush=True)
         return self.found
 
 

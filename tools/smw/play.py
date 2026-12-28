@@ -24,15 +24,21 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from console import B, LEFT, RIGHT, Y, Console
+from console import B, LEFT, RIGHT, UP, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
 IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA, WATER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A, 0x75
 SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites is, and its x
+# Where the room's list of sprites and its background are in the ROM, which tells rooms apart. $65, for
+# the layout, does not do: the game writes other things there while Mario plays.
+ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's time
+SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
+ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
+CLIMBING = 0x74
 STANDING, WALKING = 3, 4
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
-           SPRITES, SPRITE_X, WATER)
+           SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING)
 KOOPA_KID = 0x29
 DYING = 9
 
@@ -48,10 +54,14 @@ class Mario:
         self.x_speed = int.from_bytes(seen[2], "little", signed=True)
         self.y_speed = int.from_bytes(seen[3], "little", signed=True)
         # Behind a pipe or a door x begins again, so each area counts as further right than the last.
-        self.x = int.from_bytes(seen[4][:2], "little", signed=True) + 0x4000 * seen[9][0]
+        self.at = int.from_bytes(seen[4][:2], "little", signed=True)
+        self.x = self.at + 0x4000 * seen[9][0]
         self.y = int.from_bytes(seen[4][2:], "little", signed=True)
         self.in_air, self.power, self.ended, self.meter = (seen[i][0] for i in (5, 6, 7, 8))
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
+        self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
+        self.climbs = seen[17][0] != 0
+        self.items = frozenset(kind for kind, there in zip(seen[10], seen[15]) if there and kind in ITEMS)
 
     def boss(self):
         """Which block the boss of the castle is on, if there is one."""
@@ -128,13 +138,16 @@ def menus(console):
 def choices(mario, last, hold):
     """The pads to hold for each choice from here."""
     run, jump = RIGHT | Y, RIGHT | Y | B
+    if mario.climbs:
+        return [[UP] * hold, [0] + [jump] * (hold - 1), [0] + [LEFT | Y | B] * (hold - 1), [0] * hold]
     if mario.in_air:
         return [[run] * hold, [jump] * hold, [Y] * hold]
     # B only counts when it goes down, so it is let go for a frame if it was held.
     first = run if last & B else jump
     late = hold // 2
     return [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
-            [run] * late + [jump] * (hold - late), [0] * hold, [LEFT | Y] * hold]
+            [run] * late + [jump] * (hold - late), [0] * hold, [LEFT | Y] * hold,
+            [0] + [UP] * (hold - 1)]    # into a door, or onto a vine
 
 
 def hold(console, pads):
