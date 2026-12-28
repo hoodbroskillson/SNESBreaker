@@ -66,7 +66,9 @@ compared in work RAM with the file and was the same.
 - **Buttons a real pad cannot press.** The words need the four lowest bits, which a pad always sends as 0,
   and left with right. On a real console it takes a device that plays the movie into the ports.
 - **What the open bus holds at $4000-$43FF.** The model gives the last byte the CPU *read* there, even after
-  a write. Its source calls that a suspicion, and the slide in step 6 depends on it.
+  a write. Its source calls that a suspicion. The movie does not need it to be right: with the model
+  changed so that written bytes show there too, and also with one bus for everything, `credits.sbm` still
+  reaches the staff credits, in the same 3927 frames. In between the slide takes another path.
 - The value left in $4214 to $4217 by a finished division, and the bits of $4210 and $4212 that are open.
 - When the automatic reading begins and ends, in [timing.md](timing.md).
 - **The state at power on.** It is `PowerOn::nominal`. The movie still works with work RAM, VRAM or sound
