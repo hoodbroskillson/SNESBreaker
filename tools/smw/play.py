@@ -34,6 +34,7 @@ SPRITES, SPRITE_X = (0x9E, 12), (0xE4, 12)     # what each of the twelve sprites
 ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's time
 SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
 ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
+RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
 SOLID = 0x80    # of SCREEN: Mario can stand on the second layer, and it can crush him
@@ -70,6 +71,9 @@ class Mario:
         if seen[18][0] & SOLID:
             self.walls = seen[19][0] // 32, seen[19][2] // 32, seen[20][1] >> 7, seen[20][3] >> 7
         lying = [(kind, x // 32) for kind, there, x in zip(seen[10], seen[15], seen[11]) if there and kind in ITEMS]
+        # Where the raft is, seen from Mario, in steps of 32 pixels; it goes on without him.
+        self.raft = min(((x - self.at + 128) % 256 // 32 for kind, there, x in zip(seen[10], seen[15], seen[11])
+                         if there and kind == RAFT), default=None)
         self.items, self.lying = frozenset(kind for kind, _ in lying), frozenset(lying)
 
     def boss(self):

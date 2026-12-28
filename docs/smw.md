@@ -151,14 +151,15 @@ ends with 0E, the map, and 0A.
 
 ### Vanilla Dome
 
-`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 62201 frames from power on, and ends on the map with
-7E1F2E at 13. The way into the dome is one the game walks by itself; it then asks whether to save.
+`tools/smw/vanilla-dome.sbm` goes on from Morton's Castle, 69780 frames from power on, and ends on the map with
+7E1F2E at 14. The way into the dome is one the game walks by itself; it then asks whether to save.
 
 | Level | first way | after `play.py --along`, `--beam 24` |
 |---|---:|---:|
 | Vanilla Dome 1 | 4307 | 3720 |
 | Vanilla Dome 2 | 4932, in one run | 3352 |
 | Vanilla Ghost House | 4710, in three runs, helped | 4500 |
+| Vanilla Dome 3 | 6611, in three runs | 6408 |
 
 Behind the first pipe is a stretch of ground on the second layer. It begins to sink when Mario touches it,
 soon by half a dot a frame, and it does not come up again unless he goes back to the start. So he has to run
@@ -167,6 +168,10 @@ The beam search crossed in 624 frames, found in about 20 seconds, and then stood
 So the explorer now begins with the beam search, and explores from the places on that way.
 From behind the first pipe the two together found the goal in 174 seconds.
 To count a full run as a place of its own was tried too, and came less far, 1044 dots.
+
+In Vanilla Dome 3 Mario crosses lava on a raft of skulls (sprite 61), which goes on without him when he steps
+off. The explorer did not see it, and stood on an island in the lava, safe and with no way on. Where the raft is,
+seen from Mario, is now part of his place, and from just before the raft the goal was then found in 73 seconds.
 
 Vanilla Ghost House was not found in one go. Its exit door shows only while the P switch runs, and the switch
 also turns coins into blocks: those round the door wall it in, unless Mario took some of them before. The game

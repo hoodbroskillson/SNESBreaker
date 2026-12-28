@@ -49,12 +49,12 @@ class Place:
 
 def where(mario):
     """What makes two places differ. In front of a boss, where the boss is counts too, and how often he was hit,
-    and so do moving walls, a P switch that runs and the things that lie about: a springboard helps only where
-    it is wanted."""
+    and so do moving walls, a raft, a P switch that runs and the things that lie about: a springboard helps
+    only where it is wanted."""
     room = mario.room, mario.switched, mario.items, mario.hits
     # In the air a place is four blocks. There are many such places, and fewer tries from them lead on.
     size = 32 if mario.in_air and not mario.climbs else 16
-    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying
+    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft
 
 
 class Explorer:
