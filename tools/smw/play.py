@@ -25,7 +25,7 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from console import B, DOWN, LEFT, RIGHT, UP, Y, Console
+from console import A, B, DOWN, LEFT, RIGHT, UP, Y, Console
 
 MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE = 0x100, 0x71, 0x7B, 0x7D, (0x94, 4)
 IN_AIR, POWER, END_TIMER, MAP_STATE, METER, AREA, WATER = 0x72, 0x19, 0x1493, 0x13D9, 0x13E4, 0x141A, 0x75
@@ -39,6 +39,7 @@ RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
 SOLID = 0x80    # of SCREEN: Mario can stand on the second layer, and it can crush him
+SNAKE, SPRITE_Y = 0xB1, (0xD8, 12)    # the head and the tail of a row of blocks that crawls over lava
 KOOPA_KID, HITS = 0x29, (0x1626, 12)    # HITS is how often each sprite was hit, if it counts that
 # Lemmy and Wendy (the first of these is 5 or 6) come out of pipes with two decoys, whose look is 8. They
 # count their hits elsewhere, and rise, stay and sink in phases.
@@ -51,7 +52,7 @@ MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
-           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE)
+           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y)
 DYING = 9
 
 LAYERS = 1200
@@ -93,6 +94,9 @@ class Mario:
         # Where the raft is, seen from Mario, in steps of 32 pixels; it goes on without him.
         self.raft = min(((x - self.at + 128) % 256 // 32 for kind, there, x in zip(seen[10], seen[15], seen[11])
                          if there and kind == RAFT), default=None)
+        # The block where the head of the snake is. Its phase is 0, the tail's is not.
+        self.snake = next(((seen[11][n] // 16, seen[27][n] // 16) for n in range(12)
+                           if seen[15][n] and seen[10][n] == SNAKE and seen[25][n] == 0), None)
         self.items, self.lying = frozenset(kind for kind, _ in lying), frozenset(lying)
 
     def boss(self):
@@ -236,8 +240,9 @@ def menus(console):
     return marks
 
 
-def choices(mario, last, hold):
-    """The pads to hold for each choice from here."""
+def choices(mario, last, hold, follows=False):
+    """The pads to hold for each choice from here. If he follows a movie, that may have gone down a pipe,
+    or broken blocks with a spin jump."""
     run, jump = RIGHT | Y, RIGHT | Y | B
     if mario.climbs:
         return [[UP] * hold, [0] + [jump] * (hold - 1), [0] + [LEFT | Y | B] * (hold - 1), [0] * hold]
@@ -246,7 +251,8 @@ def choices(mario, last, hold):
     # B only counts when it goes down, so it is let go for a frame if it was held.
     first = run if last & B else jump
     late = hold // 2
-    return [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
+    more = [[0] + [DOWN] * (hold - 1), [0] + [A] * (hold - 1)] if follows else []
+    return more + [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
             [run] * late + [jump] * (hold - late), [0] * hold, [LEFT | Y] * hold,
             [0] + [UP] * (hold - 1)]    # into a door, or onto a vine
 
@@ -288,13 +294,13 @@ class Route:
     def __init__(self, places, pads):
         self.pads = pads
         self.last = {}
-        for i, (x, y) in enumerate(places):
-            self.last[x // self.NEAR, y // self.NEAR] = i + 1
+        for i, (room, x, y) in enumerate(places):
+            self.last[room, x // self.NEAR, y // self.NEAR] = i + 1
 
     def along(self, mario, before):
         """How many frames that movie takes to come as far as this. Away from it, less and less."""
         x, y = mario.x // self.NEAR, mario.y // self.NEAR
-        return max([before - 20] + [self.last.get((x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
+        return max([before - 20] + [self.last.get((mario.room, x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
 
 
 def read(path):
@@ -310,7 +316,7 @@ def route(console, path):
         pads.append(first)
         if mario.lost() or mario.ended:
             break
-        places.append((mario.x, mario.y))
+        places.append((mario.room, mario.x, mario.y))
     return Route(places, pads)
 
 
@@ -370,7 +376,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1):
     with ThreadPoolExecutor(len(consoles)) as pool:
         for layer in range(LAYERS):
             jobs = [(state, pads) for state in here
-                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for)]
+                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))]
             if toward < 0:
                 jobs = [(state, mirror(pads)) for state, pads in jobs]
             tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way, toward)

@@ -36,9 +36,9 @@ ON_VINE = [(UP, 6), (LEFT, 1), (RIGHT, 1), (DOWN, 1), (LEFT | Y | B, 2), (RIGHT 
 
 
 class Place:
-    def __init__(self, path, pads, far):
-        """`far` is how far this is from where he came into the room."""
-        self.path, self.pads, self.far, self.tries, self.deaths = path, pads, far, 0, 0
+    def __init__(self, path, pads, far, ridden=0):
+        """`far` is how far this is from where he came into the room, and `ridden` how many blocks a snake crawled."""
+        self.path, self.pads, self.far, self.tries, self.deaths, self.ridden = path, pads, far, 0, 0, ridden
 
     def weight(self, furthest):
         """More for a place on the ground, tried less often, further on, and where he does not nearly always
@@ -49,12 +49,12 @@ class Place:
 
 def where(mario):
     """What makes two places differ. In front of a boss, where the boss is counts too, and how often he was hit,
-    and so do moving walls, a raft, a P switch that runs and the things that lie about: a springboard helps
+    and so do moving walls, a raft, a snake of blocks, a P switch that runs and the things that lie about: a springboard helps
     only where it is wanted. A key in his hands and being big open ways, so they count as another room."""
     room = mario.room, mario.switched, mario.items, mario.hits, mario.has_key, mario.power != 0
     # In the air a place is four blocks. There are many such places, and fewer tries from them lead on.
     size = 32 if mario.in_air and not mario.climbs else 16
-    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft
+    return room, mario.at // size, mario.y // size, size, mario.boss(), mario.walls, mario.lying, mario.raft, mario.snake
 
 
 class Explorer:
@@ -90,18 +90,18 @@ class Explorer:
         place.tries += 1
         return place
 
-    def place(self, room, path, pads, mario):
-        """A new place, and what it says of its room."""
+    def place(self, room, path, pads, mario, ridden=0):
+        """A new place, and what it says of its room. A snake goes back and forth, so on it every block counts."""
         self.rooms.setdefault(room, 0)
         x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
-        far = max(abs(mario.at - x), abs(mario.y - y))
+        far = max(abs(mario.at - x), abs(mario.y - y)) + 16 * ridden
         if far > self.reached.get(room, (-16, 0))[0] + 15:
             self.reached[room] = far, time.time()
-        place = Place(path, pads, far)
+        place = Place(path, pads, far, ridden)
         place.worth = 3 if mario.climbs or not mario.in_air else 1
         return place
 
-    def note(self, console, mario, pads):
+    def note(self, console, mario, pads, ridden=0):
         """Keeps the state if the place is new, or if he came there sooner, or if many tries from the
         one kept led nowhere. """
         key = where(mario)
@@ -113,7 +113,7 @@ class Explorer:
             path = os.path.join(self.folder, str(self.names))
         console.save_file(path)
         with self.lock:
-            place = self.place(key[0], path, pads, mario)
+            place = self.place(key[0], path, pads, mario, ridden)
             if old:
                 # A shorter way there gives it new worth. Another state for a worn place does not.
                 share = 2 if len(pads) < len(old.pads) else 1
@@ -130,10 +130,10 @@ class Explorer:
         while not self.found and time.time() < self.until:
             with self.lock:
                 place = self.pick(dice)
-                path, pads, new = place.path, place.pads, place.tries == 1
-            mario = Mario(console.load_file(path))
-            # The first thing to try on a new piece of ground is whether there is a door.
-            pad, left = (UP, 1) if new and not mario.in_air else (0, 0)
+                path, pads, tries = place.path, place.pads, place.tries
+            mario, ridden = Mario(console.load_file(path)), place.ridden
+            # The first things to try on a new piece of ground are whether there is a door, or a pipe to go down.
+            pad, left = ({1: UP, 2: DOWN}.get(tries, 0), 1) if tries <= 2 and not mario.in_air else (0, 0)
             # And where walls move, it can be worth it to stand and wait.
             if not left and mario.walls and not mario.in_air and dice.random() < 0.2:
                 left = SPAN
@@ -142,6 +142,7 @@ class Explorer:
                     choices, odds = zip(*(ON_VINE if mario.climbs else PADS))
                     pad, left = dice.choices(choices, odds)[0], dice.choice((1, 1, 2, 3, 5, 8))
                 left -= 1
+                before = mario
                 mario, played = hold(console, list(pad) * (STEP // 2) if isinstance(pad, tuple) else [pad] * STEP)
                 pads = pads + played
                 if mario.ended and not mario.lost() and survives(console, mario):
@@ -150,7 +151,11 @@ class Explorer:
                     place.deaths += 1
                 if mario.lost() or mario.ended:
                     break
-                self.note(console, mario, pads)
+                if mario.room != before.room:
+                    ridden = 0
+                elif mario.snake and before.snake and mario.snake != before.snake:
+                    ridden += 1
+                self.note(console, mario, pads, ridden)
 
     def rush(self):
         """Runs right, and then left, with the search of play.py for as long as that leads on. It is good where he

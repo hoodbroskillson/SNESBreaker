@@ -210,18 +210,26 @@ the right and then to the left, and to the left it came through in about 830 fra
 
 ### Forest of Illusion
 
-`tools/smw/forest.sbm` goes on from Ludwig's Castle, 108574 frames from power on, and ends on the map with 7E1F2E at
-15 hex, 21 exits. After Forest of Illusion 1 the count goes up only when the path opens, 65 frames after Mario is
+`tools/smw/forest.sbm` goes on from Ludwig's Castle, 112938 frames from power on, and ends on the map with 7E1F2E at
+16 hex, 22 exits. After Forest of Illusion 1 the count goes up only when the path opens, 65 frames after Mario is
 on the map.
 
 | Level | first way | after following it with a beam of 24 |
 |---|---:|---:|
 | Forest of Illusion 1 | 1944, in two runs | 1904 |
 | Forest of Illusion 2 | 4512, in one run | 4248 |
+| Forest of Illusion 3, secret exit | 3598, joined from three searches | 3592 |
 
 The forest is a loop, and the way out is the secret exit of Forest of Illusion 3. With `--secret` both tools take only
 a keyhole for a goal (7E1434 counts while it takes him), and the gate for a loss. With `--level` they go to that level
 even if it is finished. For the explorer a key in Mario's hands, and being big, count as another room.
+
+The key of Forest of Illusion 3 is in a cave behind the last tall pipe, under a row of blocks that only a big Mario
+breaks, with a spin jump. Three things were missing for it. The explorer now tries DOWN, after UP, from each new piece
+of ground, since pipes look like any other ground to it. The beam that follows a movie can go down pipes and spin.
+And it tells rooms apart by where their data is in the ROM: a bonus room in the middle of this level has the same
+coordinates as the cave, and the beam took being there for being nearly done. The spin jump itself was found by hand,
+as was the frame on which he goes down the pipe.
 
 ### Doors, vines and switches
 
