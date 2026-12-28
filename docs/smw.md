@@ -234,8 +234,9 @@ coordinates as the cave, and the beam took being there for being nearly done. Th
 as was the frame on which he goes down the pipe.
 
 Roy's Castle is crossed on a row of blocks that crawls over lava and spikes, building itself in front and vanishing
-behind. To the tools it is two sprites of kind B1, the head with 0 at 7E151C and the tail. For the explorer, where the
-head is counts as part of a place, and each block that it crawls counts as 16 pixels on the way, as its path winds.
+behind. To the tools it is two sprites of kind B1, the head with 0 at 7E151C and the tail. For the explorer, where
+the head is counts as part of a place, and each block that it crawls counts as 48 pixels on the way, as its path
+winds: with 16, a stretch back to the left looked like standing still, and in Larry's Castle the search ended there.
 That holds only while Mario is within 112 pixels of the head. The first version counted every block, and so held a
 safe ledge from which the row had gone on without him for the best place of all.
 

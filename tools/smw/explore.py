@@ -92,10 +92,11 @@ class Explorer:
         return place
 
     def place(self, room, path, pads, mario, ridden=0):
-        """A new place, and what it says of its room. A snake goes back and forth, so on it every block counts."""
+        """A new place, and what it says of its room. A snake goes back and forth, so a block
+        of its way counts for more than he can lose by going back with it."""
         self.rooms.setdefault(room, 0)
         x, y = self.doors.setdefault(mario.room, (mario.at, mario.y))
-        far = max(abs(mario.at - x), abs(mario.y - y)) + 16 * ridden
+        far = max(abs(mario.at - x), abs(mario.y - y)) + 48 * ridden
         if self.aim and mario.room == next(iter(self.doors)):
             far = max(0, 4000 - abs(mario.at - self.aim[0]) - 2 * abs(mario.y - self.aim[1]))
         # If it went on without him, he is lost, however safe it is there.
