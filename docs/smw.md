@@ -132,6 +132,20 @@ there and it goes on from the movie, so the outcome is never slower than what it
 way of 1878 frames through this level to 1494 in 230 s, in a run that came to it at another moment than the
 movie here does.
 
+A lead can be lost again just before the goal. In the Donut Ghost House the beam was a thousand frames ahead of
+the movie it followed and still came out no sooner, because it could not do one thing there. Pictures of the places
+where the leaders gathered showed what `--along` had to learn:
+
+- **A vine that has grown** makes a room another place: under it, he could stand there before too. Out of sight it
+  can't be seen, so with a vine in view the way without one counts as well.
+- **On top of a pipe is not in it**: a standing Mario must be nearly as high as the movie was.
+- **A pipe that hangs down** wants up in the middle of a jump.
+- **Where the way goes back to the left**, he may steer left in the air, and speed to the left is the good one.
+- **A door is a few pixels wide**, so of two states equally far, the one nearer to where the movie stood is better.
+- **His size** is a part of the way: a level that ends with a mushroom spoils the presses kept for later levels.
+
+With these the ghost house takes 2828 frames instead of 3896, from map to map.
+
 ### Donut Plains
 
 `tools/smw/donut-plains.sbm` goes on without a break, 47141 frames from power on: through the first

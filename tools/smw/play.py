@@ -38,6 +38,7 @@ ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's 
 SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
 ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
 GHOSTS = 0xAF, 0xB0    # a block that follows him while he looks away, and a line of ghosts to spin on
+VINE = 0x79
 RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
@@ -112,8 +113,9 @@ class Mario:
     @property
     def part(self):
         """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one,
-        and so does each block of a snake's way, which winds about."""
-        return self.room, self.hits, self.snake
+        and so does each block of a snake's way, which winds about, and a vine that has grown: where it is to be, he can
+        stand without it too. And small or not: what comes after the level may depend on his size."""
+        return self.room, self.hits, self.snake, VINE in self.items, self.power != 0
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -263,7 +265,8 @@ def choices(mario, last, hold, follows=False):
     if mario.climbs:
         return [[UP] * hold, [0] + [jump] * (hold - 1), [0] + [LEFT | Y | B] * (hold - 1), [0] * hold]
     if mario.in_air:
-        return [[run] * hold, [jump] * hold, [Y] * hold]
+        up = [[UP | B] * hold, [RIGHT | UP | B] * hold] if follows else []    # into a pipe that hangs down
+        return up + [[run] * hold, [jump] * hold, [Y] * hold]
     # B only counts when it goes down, so it is let go for a frame if it was held.
     first = run if last & B else jump
     late = hold // 2
@@ -298,11 +301,11 @@ class Stuck(Exception):
 class Kept:
     """A state in a file, so that any console can go on from it."""
 
-    def __init__(self, path, mario, pads, along=0, toward=1):
+    def __init__(self, path, mario, pads, along=0, toward=1, heading=1, off=0):
         """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
         self.ahead = mario.ahead(toward)
-        self.score = mario.score(toward) if along == 0 else along * 4 + mario.x_speed - (SWIMMING if mario.swims else 0)
+        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off - (SWIMMING if mario.swims else 0)
 
 
 class Route:
@@ -311,15 +314,40 @@ class Route:
 
     def __init__(self, places, pads):
         self.pads = pads
+        self.places = places
         self.last = {}
         self.last_room = places[-1][0][0] if places[-1][0][0] != places[0][0][0] else None
         for i, (part, x, y) in enumerate(places):
             self.last[part, x // self.NEAR, y // self.NEAR] = i + 1
 
+    def heading(self, along):
+        """1 where that movie goes right, -1 where it goes back to the left: speed is only good that way."""
+        (part, x, _), (later, there, _) = (self.places[min(max(at, 0), len(self.places) - 1)] for at in (along, along + 16))
+        return -1 if part[0] == later[0] and there < x else 1
+
+    def off(self, mario, along):
+        """How many pixels he is beside the place where that movie was then. A door is only a few wide."""
+        part, x, _ = self.places[min(max(along - 1, 0), len(self.places) - 1)]
+        return min(abs(mario.x - x), 2 * self.NEAR) if part[0] == mario.room else 0
+
+    def there(self, along, hold):
+        """What the movie did at this place, and just before it came there: a door, a pipe or a block may want just that."""
+        found = [self.pads[max(0, at):max(0, at) + hold] for at in (along, along - hold)]
+        if any(pad & LEFT for pad in self.pads[max(0, along - 2 * hold):along + 3 * hold]):    # the way goes back here
+            found += [[LEFT | Y | B] * hold, [LEFT | Y] * hold]
+        return [pads for n, pads in enumerate(found) if len(pads) == hold and pads not in found[:n]]
+
     def along(self, mario, before):
         """How many frames that movie takes to come as far as this. Away from it, less and less."""
-        x, y = mario.x // self.NEAR, mario.y // self.NEAR
-        return max([before - 20] + [self.last.get((mario.part, x + i, y + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)])
+        x = mario.x // self.NEAR
+        # Where he stands matters more than where he flies: on top of a pipe is not in it.
+        off = self.NEAR if mario.in_air else 6
+        heights = {(mario.y + j) // self.NEAR for j in (-off, 0, off)}
+        # A vine that is out of sight is not seen, so where one has grown the movie may have been here without it.
+        room, hits, snake, _, big = mario.part
+        parts = {mario.part, (room, hits, snake, False, big)}
+        return max([before - 20] + [self.last.get((part, x + i, y), 0)
+                                    for part in parts for i in (-1, 0, 1) for y in heights])
 
 
 def read(path):
@@ -353,7 +381,9 @@ def expand(free, state, pads, path, way, toward, known=False):
         if mario.lost():
             return None
         console.save_file(path)
-        return Kept(path, mario, state.pads + pads, way.along(mario, state.along) if way else 0, toward)
+        along = way.along(mario, state.along) if way else 0
+        return Kept(path, mario, state.pads + pads, along, toward,
+                    way.heading(along) if way else 1, way.off(mario, along) if way else 0)
     finally:
         free.put(console)
 
@@ -398,7 +428,8 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
     with ThreadPoolExecutor(len(consoles)) as pool:
         for layer in range(LAYERS):
             jobs = [(state, pads) for state in here
-                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))]
+                    for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))
+                    + (way.there(state.along, hold_for) if way else [])]
             if toward < 0:
                 jobs = [(state, mirror(pads)) for state, pads in jobs]
             tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way, toward)
