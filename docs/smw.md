@@ -352,21 +352,23 @@ upper track passes for one of the lower track, thousands of frames away.
 
 ### Bowser
 
-`tools/smw/whole-game.sbm` plays the game from power on to the credits in 194321 frames, about 54 minutes. It is the
+`tools/smw/whole-game.sbm` plays the game from power on to the credits in 182800 frames, about 51 minutes. It is the
 same way as the movies of the worlds above, made shorter as told below, then the front door of Bowser's castle and
 Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
 96 exits, as Bowser's castle does not count as one. It is a way through, and says nothing about the best time.
 
 | Part | first way | shortened |
 |---|---:|---:|
-| Front door to the roof | 5101 | 3390 |
-| The fight, to his last hit | 8031 | 7973 |
+| Front door to the roof | 5101 | 3088 |
+| The fight, to his last hit | 8031 | 7715 |
 
 Fights found by the same tool from other arrivals on the roof took 7670, 8451, 8509, 8817 and 9041 frames. The one in
 the movie has the first round of the fight of 7670, which still played from the new arrival; its later rounds did not.
 A hit can come too early: once Mario hit him with a Mechakoopa kept from the round before, 1350 frames sooner than
 usual, and then had to live through a long wait for the next one, which the search did not manage in its time.
 So the tool searches a stage a second time, for twice as long, before it goes back to the one before.
+Without such a kept one, the first hit of the second round came 1900 to 1950 frames after he began it, with each seed
+tried. That looks like his own clock, but it is not shown to be one.
 
 The way inside goes from the hall through one of its doors, from the second hall through another, and across one
 last long room to the roof. There `explore.py` gets nowhere, as there is nowhere to go, so the fight has a tool of its
@@ -405,6 +407,13 @@ When Morton's Castle had lost 974 frames, the 25 levels after it were moved the 
 of Illusion 2 came down to 3984 this time, Valley of Bowser 3 from 2783 to 2400, and the ghost ship to 4747, of which the
 last room is the old presses after one frame of waiting. So a new search with the present tools gains more than
 moving does, even on levels that had been searched before.
+
+So then each of the 31 levels was searched anew in order, along the old way and then along the way just found, until that
+gained no more, with all that is told under "The search". Together they lost 10960 frames, and Bowser's castle
+and the fight 560. The most came from Morton's castle (9844 to 7992 frames, from map to map), Lemmy's (10149 to 8355),
+Donut Ghost House (3896 to 2828) and Chocolate Island 4 (6298 to 5492). Four levels got 1 to 38 frames longer, as the old
+presses no longer worked and nothing better was found. The sprint was only counted from Chocolate Island 1 on, so
+the levels before it can probably lose more.
 
 How big Mario is belongs to what must be the same at the end of a level. One way through the ghost ship ended with a
 big Mario, and the next level could no longer be played with the old presses.
