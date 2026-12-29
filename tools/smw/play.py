@@ -7,7 +7,7 @@ level that is not finished. It finds the way there on the map by trying the dire
 
 With --along it does not look for the ones furthest to the right but for the ones furthest along the
 way of that movie, one that explore.py found. It has to be a movie that begins as this one does.
-That movie's own state is always among those kept, so what comes out is no slower.
+That movie's own state is always among those kept as long as he lives, so what comes out is no slower.
 In a fight it does not know what helps, so for a castle --to-last-room stops at the boss's door, and explore.py goes
 on from there with --after, with several seeds, as each finds another fight.
 
@@ -402,7 +402,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way, toward)
                      for i, (state, pads) in enumerate(jobs)]
             known = None
-            if way:
+            if way and guide:
                 step = way.pads[layer * hold_for:(layer + 1) * hold_for]
                 known = pool.submit(expand, free, guide, step, os.path.join(folder, f"{layer}-guide"), way, toward, True)
             made = [state for task in tasks if (state := task.result())]
@@ -410,7 +410,10 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                 os.remove(state.path)
             if known:
                 guide = known.result()
-                made.append(guide)
+                if guide:
+                    made.append(guide)
+                else:    # begun at another moment than the movie was, it can end in his death; the places still show the way
+                    print(f"{(layer + 1) * hold_for} frames: the movie dies here, the search goes on without it", flush=True)
             if not made:
                 raise Stuck(furthest.pads)
             there = [s for s in made if s.mario.room == into]
@@ -428,7 +431,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                 furthest, since = ahead, layer
             elif layer - since >= patience:
                 raise Stuck(furthest.pads)
-            if way and guide not in here:
+            if way and guide and guide not in here:
                 here.append(guide)
             for state in made:
                 if state not in here:
@@ -436,7 +439,8 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             if layer % 20 == 0:
                 best = here[0].mario
                 print(f"{(layer + 1) * hold_for} frames: x {best.x:#x} y {best.y:#x}, "
-                      f"{len(here)} states" + (f", {here[0].along} along, the movie {guide.along}" if way else ""), flush=True)
+                      f"{len(here)} states" + (f", {here[0].along} along" if way else "")
+                      + (f", the movie {guide.along}" if way and guide else ""), flush=True)
     raise Stuck(furthest.pads)
 
 
