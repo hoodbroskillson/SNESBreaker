@@ -62,7 +62,6 @@ DYING = 9
 
 TIRED = 6    # what a block loses of its score each time, where a frame along the way is worth 4
 LAYERS = 1200
-SWIMMING = 400    # what it costs to be in the water, where he is slow and hard to get out
 
 
 class Mario:
@@ -268,6 +267,8 @@ def choices(mario, last, hold, follows=False):
     run, jump = RIGHT | Y, RIGHT | Y | B
     if mario.climbs:
         return [[UP] * hold, [0] + [jump] * (hold - 1), [0] + [LEFT | Y | B] * (hold - 1), [0] * hold]
+    if mario.swims and follows:    # each stroke is a new press
+        return [[run] * hold, [run] + [jump] * (hold - 1), [run] + [jump | UP] * (hold - 1), [RIGHT | DOWN | Y] * hold, [0] * hold]
     if mario.in_air:
         up = [[UP | B] * hold, [RIGHT | UP | B] * hold] if follows else []    # into a pipe that hangs down
         return up + [[run] * hold, [jump] * hold, [Y] * hold]
@@ -309,7 +310,7 @@ class Kept:
         """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
         self.ahead = mario.ahead(toward)
-        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off - (SWIMMING if mario.swims else 0)
+        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off
 
 
 class Route:

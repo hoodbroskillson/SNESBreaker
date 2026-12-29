@@ -147,11 +147,18 @@ where the leaders gathered showed what `--along` had to learn:
 - **Right under a ledge is not on it**, and a jump that brushes past a ledge soon loses the credit for it.
 - **A run-up means going back.** A gap high in Morton's shaft can't be reached by a jump from standing, and the
   leaders tried just that for hundreds of frames. Now a place counts for less the longer the leaders stay in it.
+- **Water is no worse than land** where the way goes through it, and each stroke is a new press of B. Before that
+  the leaders hopped about above a pool in Vanilla Dome 2 that they had to dive into.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
 way just found, as that shows how to take each hard place at once: Morton's boss room was reached after 6143 frames
 before, 5908 in the first pass and 4304 in the second.
+
+Not every lost lead is a fault. In Vanilla Dome 1 the sand sinks into the lava and comes back on its own clock, and in
+Morton's shaft the walls move, so whoever comes early waits. And some tricks can't be found again by a search like this:
+in Vanilla Dome 1 a kicked shell breaks the wall. When the start of a level moves, it is then best to wait on the map for
+as many frames as let the old presses go furthest, and to search from there.
 
 ### Donut Plains
 
