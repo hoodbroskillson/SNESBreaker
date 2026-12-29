@@ -297,17 +297,17 @@ upper track passes for one of the lower track, thousands of frames away.
 
 ### Bowser
 
-`tools/smw/whole-game.sbm` plays the game from power on to the credits in 197319 frames, about 55 minutes: `valley.sbm`,
-then the front door of Bowser's castle and Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
+`tools/smw/whole-game.sbm` plays the game from power on to the credits in 195540 frames, about 54 minutes. It is the
+same way as the movies of the worlds above, made shorter as told below, then the front door of Bowser's castle and
+Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
 96 exits, as Bowser's castle does not count as one. It is a way through, and says nothing about the best time.
 
 | Part | first way | shortened |
 |---|---:|---:|
-| Front door to the roof | 5101 | 3342 |
-| The fight, to his last hit | 8031 | 8451 |
+| Front door to the roof | 5101 | 3454 |
+| The fight, to his last hit | 8031 | 7670 |
 
-The two fights begin from different arrivals on the roof, so the better half of each cannot be joined. Together the
-second pair is 1434 frames shorter, and that is the one in the movie. Two more runs of the same tool took 8509 and 9041.
+Other runs of the same tool, from another arrival on the roof, took 8451, 8509 and 9041 frames for the fight.
 
 The way inside goes from the hall through one of its doors, from the second hall through another, and across one
 last long room to the roof. There `explore.py` gets nowhere, as there is nowhere to go, so the fight has a tool of its
@@ -331,6 +331,20 @@ more, and presses buttons at random.
 Two mistakes in how it chose are worth knowing. When only states without a Mechakoopa got credit for being later, it
 turned away from every state that had one. And with one state for each 120 frames it did not live through the
 flames, as whoever stood in the wrong place first held the only seat; with 24 frames it took seconds.
+
+### When an early level gets shorter
+
+A level made shorter later on leaves every level after it to begin at another moment. After the first world lost 312
+frames, all that still differed in the working memory was the frame counters at 7E0013 and 7E0014 and the coins. So
+the old presses were tried again behind 0, 1, 2 and more frames of waiting on the map, and the first try was kept that came
+back to the map with the same exits at the same place. Of the 31 levels after the first world 29 could be moved so, 12 of
+them with no wait at all, castles with their bosses too, for 166 frames of waiting in all; two of them needed 62 and 44.
+The other two were searched again along the old way, and both came out shorter: Forest of Illusion 2 with 4168 frames,
+and the Sunken Ghost Ship with 4810 instead of 5691.
+
+Two things had to change in `play.py` for that. From another moment the followed movie can end in Mario's death, and
+the search has to go on without it. And in the ghost ship a pipe stands against a wall: he lands six pixels too far
+to the right to go down it, and none of the choices was a step that small.
 
 ### Doors, vines and switches
 

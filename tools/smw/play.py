@@ -268,6 +268,8 @@ def choices(mario, last, hold, follows=False):
     first = run if last & B else jump
     late = hold // 2
     more = [[0] + [DOWN] * (hold - 1), [0] + [A] * (hold - 1)] if follows else []
+    if follows and mario.x_speed == 0:    # a pipe beside a wall: a few pixels back, and down
+        more += [[LEFT] * 12 + [DOWN] * 4, [RIGHT] * 12 + [DOWN] * 4]
     return more + [[run] * hold, [first] + [jump] * (hold - 1), [first] + [jump] * 2 + [run] * (hold - 3),
             [run] * late + [jump] * (hold - late), [0] * hold, [LEFT | Y] * hold,
             [0] + [UP] * (hold - 1)]    # into a door, or onto a vine
