@@ -18,8 +18,10 @@ It is quick, and says nothing about the best time.
 docs/smw.md has the addresses.
 """
 import argparse
+import copy
 import os
 import queue
+import shutil
 import sys
 import tempfile
 import time
@@ -55,13 +57,15 @@ WHICH_LEVEL, LEVELS, FINISHED = 0x13BF, (0x1EA2, 96), 0x80
 WITHOUT_GOAL = 0x28,    # Yoshi's house
 MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
+COINS = 0x0DBF
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
-           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS)
+           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS, COINS)
 DYING = 9
 
 TIRED = 6    # what a block loses of its score each time, where a frame along the way is worth 4
 LAYERS = 1200
+SAVE = 20    # after so many choices the states are saved, to go back to
 
 
 class Mario:
@@ -81,6 +85,7 @@ class Mario:
         self.ended = self.keyhole or (0 if self.secret else self.gate)
         self.has_key = any(there == CARRIED and kind == KEY for kind, there in zip(seen[10], seen[15]))
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
+        self.coins = seen[-1][0]
         self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
         self.climbs = seen[17][0] != 0
         self.hits, self.kid = 0, None    # the kid is the block he is on, and his phase
@@ -138,7 +143,7 @@ class Mario:
         return self.ahead(toward) + 2 * toward * self.x_speed + self.meter // 4
 
     def block(self):
-        return self.part, self.x // 16, self.y // 16
+        return self.part, self.coins, self.x // 16, self.y // 16
 
     def cell(self):
         """States in one cell are nearly alike, so only one of them is kept."""
@@ -395,7 +400,7 @@ def expand(free, state, pads, path, way, toward, known=False):
         free.put(console)
 
 
-def choose(made, beam):
+def choose(made, beam, few=3):
     """The best states, no two alike, and not too many in one part of the screen. A third of the places
     are for states on the ground, at most one for each block: the furthest ones may all be falling into
     the same pit."""
@@ -412,12 +417,30 @@ def choose(made, beam):
         if len(here) < beam and not state.mario.in_air and block not in blocks and state not in here:
             blocks.add(block)
             here.append(state)
+    # A coin may have come out of a hidden block, which he can then stand on, though it threw him back. So a few are
+    # kept for some other counts of coins.
+    counts = Counter({here[0].mario.coins: few} if here and here[0].along else {})
+    for state in sorted(made, key=lambda s: -s.score) if counts else []:
+        coins, cell = state.mario.coins, (state.mario.coins, state.mario.cell())
+        if state not in here and cell not in cells and (coins in counts or len(counts) < 4) and counts[coins] < few:
+            counts[coins] += 1
+            cells.add(cell)
+            here.append(state)
     return here
 
 
 def mirror(pads):
     """The same with left and right changed over."""
     return [pad & ~(LEFT | RIGHT) | (LEFT if pad & RIGHT else 0) | (RIGHT if pad & LEFT else 0) for pad in pads]
+
+
+def copies(states, folder, name):
+    """The same states in files of their own."""
+    made = []
+    for n, state in enumerate(states):
+        made.append(copy.copy(state))
+        made[-1].path = shutil.copy(state.path, os.path.join(folder, f"{name}-{n}"))
+    return made
 
 
 def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, into=None):
@@ -434,7 +457,12 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
     for console in consoles:
         free.put(console)
     with ThreadPoolExecutor(len(consoles)) as pool:
-        for layer in range(LAYERS):
+        layer, wide, saved, lost = -1, beam, [], 0    # `saved` is for when every state is lost, last at layer `lost`
+        while (layer := layer + 1) < LAYERS:
+            if way and layer % SAVE == 0 and (not saved or saved[-1][0] < layer):
+                saved.append((layer, copies(here, folder, f"saved-{layer}"), copies([guide] if guide else [], folder, f"guide-{layer}")))
+                if layer > lost + SAVE:
+                    wide = beam
             jobs = [(state, pads) for state in here
                     for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))
                     + (way.there(state.along, hold_for) if way else [])]
@@ -455,6 +483,17 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                     made.append(guide)
                 else:    # begun at another moment than the movie was, it can end in his death; the places still show the way
                     print(f"{(layer + 1) * hold_for} frames: the movie dies here, the search goes on without it", flush=True)
+            if not made and len(saved) > 1 and wide < 5 * beam:    # back a little, and wider
+                lost, wide = max(lost, layer), wide + beam
+                saved = saved[:-1] if saved[-1][0] > layer - SAVE // 2 or wide > 2 * beam else saved
+                layer, here, guide = saved[-1]
+                here = copies(here, folder, f"again-{layer}-{wide}")
+                guide = next(iter(copies(guide, folder, f"again-guide-{layer}-{wide}")), None)
+                if guide:
+                    here.append(guide)
+                print(f"all were lost, so back to {layer * hold_for} frames with {wide} states", flush=True)
+                layer -= 1
+                continue
             if not made:
                 raise Stuck(furthest.pads)
             there = [s for s in made if s.mario.room == into]
@@ -467,7 +506,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             if way:    # what stays in one place too long may have to go back for a run-up
                 for state in made:
                     state.score -= TIRED * been[state.mario.block()]
-            here = choose(made, beam)
+            here = choose(made, wide, 3 if layer - since < 10 else 10)    # more if he comes no further
             been.update({state.mario.block() for state in here})
             if way:    # it may go up a shaft, or back
                 ahead = max(here, key=lambda s: s.along)

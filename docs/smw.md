@@ -152,6 +152,9 @@ where the leaders gathered showed what `--along` had to learn:
 - **Whether a P switch runs** is a part of the way: the last door of a ghost house in Vanilla Dome is there only then,
   and leaders a thousand frames ahead stood where it would have been. So is a switch that has come out of
   its block, or the leaders land on top of the block and pass on.
+- **A hidden block** beside a pipe is the step onto it, but who bumps it falls back and is behind. What shows is the
+  coin it gives, so a few states with another count of coins are always kept, and more while nothing gets further.
+- **When all are lost**, as over the lava before that pipe, the search goes back some 160 frames and tries with more.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
