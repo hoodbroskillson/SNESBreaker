@@ -114,8 +114,9 @@ class Mario:
     def part(self):
         """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one,
         and so does each block of a snake's way, which winds about, and a vine that has grown: where it is to be, he can
-        stand without it too. And small or not: what comes after the level may depend on his size."""
-        return self.room, self.hits, self.snake, VINE in self.items, self.power != 0
+        stand without it too. And small or not: what comes after the level may depend on his size.
+        And whether a P switch runs, as there may be a door only then."""
+        return self.room, self.hits, self.snake, self.power != 0, VINE in self.items, self.switched
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -348,8 +349,9 @@ class Route:
         # On top of a pipe is not in it, and right under a ledge is not on it, but he may fly over the way.
         heights = {(mario.y + j) // self.NEAR for j in (-6, 0, self.NEAR if mario.in_air else 6)}
         # A vine that is out of sight is not seen, so where one has grown the movie may have been here without it.
-        room, hits, snake, _, big = mario.part
-        parts = {mario.part, (room, hits, snake, False, big)}
+        # Its switch may also have run out sooner.
+        *rest, vine, switched = mario.part
+        parts = {(*rest, v, s) for v in (vine, False) for s in (switched, False)}
         here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
         # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
         return max(here, before - (20 if mario.in_air or not here else 100))

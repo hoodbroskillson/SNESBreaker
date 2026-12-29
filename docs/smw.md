@@ -149,6 +149,8 @@ where the leaders gathered showed what `--along` had to learn:
   leaders tried just that for hundreds of frames. Now a place counts for less the longer the leaders stay in it.
 - **Water is no worse than land** where the way goes through it, and each stroke is a new press of B. Before that
   the leaders hopped about above a pool in Vanilla Dome 2 that they had to dive into.
+- **Whether a P switch runs** is a part of the way: the last door of a ghost house in Vanilla Dome is there only then,
+  and leaders a thousand frames ahead stood where it would have been.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
