@@ -165,7 +165,9 @@ where the leaders gathered showed what `--along` had to learn:
   looked as good as having entered. Going through a pipe is now a part of the way of its own.
 - **The sprint.** Mario runs at 48 only with a full run meter, and at 36 without. When a movie was followed the meter
   counted for nothing, so the search gave it up for a lead of a frame or two. On Chocolate Island 1 it then trotted
-  nearly all the way, and took 2364 frames where the old run took 1893. A full meter now counts as 14 frames.
+  nearly all the way, and took 2364 frames where the old run took 1893. Giving it up once cost 36 frames. When a full
+  meter counted as 28 frames for all states, none would slow down to climb a ledge. So it counts for one half of them,
+  and not for the other. That gave 1884 frames, and 1830 in the next pass.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the

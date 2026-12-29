@@ -321,9 +321,13 @@ class Kept:
         """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
         self.ahead = mario.ahead(toward)
-        # Without a full run meter he is a quarter slower, and it takes over a hundred frames to fill, so it is worth
-        # some 14 frames of the way: else he gives it up for the least lead and trots all the way to the goal.
-        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed + mario.meter // 2 - off
+        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off
+
+    @property
+    def sprint(self):
+        """The score with the run meter. Without a full one he is a quarter slower, and it takes over a hundred frames
+        to fill, so it is worth some 28 frames of the way: else he gives it up for the least lead and trots to the goal."""
+        return self.score + (self.mario.meter if self.along else 0)
 
 
 class Route:
@@ -430,9 +434,13 @@ def choose(made, beam, few=3):
     are for states on the ground, at most one for each block: the furthest ones may all be falling into
     the same pit."""
     here, cells, parts = [], set(), Counter()
-    for state in sorted(made, key=lambda s: -s.score):
+    # Half of the others are those that would be best with their sprint counted, and half without: over some ledges he
+    # only comes if he gives it up.
+    most = beam - beam // 3
+    ranks = [(most // 2, lambda s: -s.sprint), (most, lambda s: -s.score)]
+    for state, limit in ((s, limit) for limit, rank in ranks for s in sorted(made, key=rank)):
         part = state.mario.x // 64, state.mario.y // 64
-        if len(here) < beam - beam // 3 and state.mario.cell() not in cells and parts[part] < beam // 5 + 1:
+        if len(here) < limit and state.mario.cell() not in cells and parts[part] < beam // 5 + 1:
             cells.add(state.mario.cell())
             parts[part] += 1
             here.append(state)
