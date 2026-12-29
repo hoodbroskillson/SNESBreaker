@@ -155,6 +155,9 @@ where the leaders gathered showed what `--along` had to learn:
 - **A hidden block** beside a pipe is the step onto it, but who bumps it falls back and is behind. What shows is the
   coin it gives, so a few states with another count of coins are always kept, and more while nothing gets further.
 - **When all are lost**, as over the lava before that pipe, the search goes back some 160 frames and tries with more.
+- **Tricks as a whole.** The keyhole of the Forest of Illusion lies under blocks that only a spin jump breaks, two of
+  them one after the other, and no step of that looks like progress. When nothing gets further, a state that is where
+  the movie once was may do what the movie did for the next 48 frames. That he has the key is part of the way too.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the

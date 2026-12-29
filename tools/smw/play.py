@@ -57,13 +57,14 @@ WHICH_LEVEL, LEVELS, FINISHED = 0x13BF, (0x1EA2, 96), 0x80
 WITHOUT_GOAL = 0x28,    # Yoshi's house
 MAP_PLACE = (0x1F11, 1), (0x1F17, 4)    # which map, and where on it
 OVERWORLD, LEVEL = 0x0E, 0x14
-COINS = 0x0DBF
+COINS, POINTS, SPINS = 0x0DBF, (0x0F34, 3), 0x140D    # the last is not 0 in a spin jump, which breaks blocks
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
-           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS, COINS)
+           WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS, COINS, POINTS, SPINS)
 DYING = 9
 
 TIRED = 6    # what a block loses of its score each time, where a frame along the way is worth 4
+TRICK = 48    # for so many frames he does what the movie did, when nothing else helps
 LAYERS = 1200
 SAVE = 20    # after so many choices the states are saved, to go back to
 
@@ -85,7 +86,7 @@ class Mario:
         self.ended = self.keyhole or (0 if self.secret else self.gate)
         self.has_key = any(there == CARRIED and kind == KEY for kind, there in zip(seen[10], seen[15]))
         self.sprites, self.swims = (seen[10], seen[11]), seen[12][0] != 0
-        self.coins = seen[-1][0]
+        self.coins, self.points, self.spins = seen[-3][0], seen[-2], seen[-1][0] != 0
         self.room, self.switched = seen[13] + seen[16], seen[14][0] != 0
         self.climbs = seen[17][0] != 0
         self.hits, self.kid = 0, None    # the kid is the block he is on, and his phase
@@ -120,8 +121,9 @@ class Mario:
         """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one,
         and so does each block of a snake's way, which winds about, and a vine that has grown or a P switch that
         has come out of its block: where it is to be, he can stand without it too. And small or not: what comes after the level may depend on his size.
-        And whether a P switch runs, as there may be a door only then."""
-        return self.room, self.hits, self.snake, self.power != 0, OPENED.intersection(self.items), self.switched
+        And whether a P switch runs, as there may be a door only then.
+        And whether he carries a key."""
+        return self.room, self.hits, self.snake, self.power != 0, OPENED.intersection(self.items), self.switched, self.has_key
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -143,11 +145,11 @@ class Mario:
         return self.ahead(toward) + 2 * toward * self.x_speed + self.meter // 4
 
     def block(self):
-        return self.part, self.coins, self.x // 16, self.y // 16
+        return self.part, self.coins, self.points, self.spins, self.x // 16, self.y // 16
 
     def cell(self):
         """States in one cell are nearly alike, so only one of them is kept."""
-        return (self.x // 4, self.y // 16, self.x_speed // 4, self.y_speed // 24, self.power,
+        return (self.x // 4, self.y // 16, self.x_speed // 4, self.y_speed // 24, self.power, self.spins,
                 self.meter // 32, bool(self.in_air))
 
 
@@ -348,6 +350,15 @@ class Route:
             found += [[LEFT | Y | B] * hold, [LEFT | Y] * hold]
         return [pads for n, pads in enumerate(found) if len(pads) == hold and pads not in found[:n]]
 
+    def onward(self, mario):
+        """What the movie did for a while from the place where he is, to take over a trick of it as a whole."""
+        speed, near = mario.x_speed / 16, []
+        for at in range(len(self.places) - 1):
+            part, x, y = self.places[at]
+            if part == mario.part and abs(x - mario.x) <= 6 and abs(y - mario.y) <= 6:
+                near.append((abs(self.places[at + 1][1] - x - speed) + abs(x - mario.x), -at))
+        return [self.pads[1 - min(near)[1]:][:TRICK]] if near else []
+
     def along(self, mario, before):
         """How many frames that movie takes to come as far as this. Away from it, less and less."""
         x = mario.x // self.NEAR
@@ -355,8 +366,8 @@ class Route:
         heights = {(mario.y + j) // self.NEAR for j in (-6, 0, self.NEAR if mario.in_air else 6)}
         # A vine or switch that is out of sight is not seen, so where one is the movie may have been here without it.
         # Its switch may also have run out sooner.
-        *rest, opened, switched = mario.part
-        parts = {(*rest, o, s) for o in (opened, frozenset()) for s in (switched, False)}
+        *rest, opened, switched, key = mario.part
+        parts = {(*rest, o, s, k) for o in (opened, frozenset()) for s in (switched, False) for k in (key, False)}
         here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
         # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
         return max(here, before - (20 if mario.in_air or not here else 100))
@@ -418,10 +429,13 @@ def choose(made, beam, few=3):
             blocks.add(block)
             here.append(state)
     # A coin may have come out of a hidden block, which he can then stand on, though it threw him back. So a few are
-    # kept for some other counts of coins.
-    counts = Counter({here[0].mario.coins: few} if here and here[0].along else {})
+    # kept for some other counts of coins. If he comes no further, points count too: he gets some for a broken block.
+    def marks(mario):
+        return (mario.coins, mario.points) if few > 3 else mario.coins
+
+    counts = Counter({marks(here[0].mario): few} if here and here[0].along else {})
     for state in sorted(made, key=lambda s: -s.score) if counts else []:
-        coins, cell = state.mario.coins, (state.mario.coins, state.mario.cell())
+        coins, cell = marks(state.mario), (marks(state.mario), state.mario.cell())
         if state not in here and cell not in cells and (coins in counts or len(counts) < 4) and counts[coins] < few:
             counts[coins] += 1
             cells.add(cell)
@@ -466,6 +480,8 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             jobs = [(state, pads) for state in here
                     for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))
                     + (way.there(state.along, hold_for) if way else [])]
+            if way and layer - since >= 10 and layer % 3 == 0:
+                jobs += [(state, pads) for state in here for pads in way.onward(state.mario)]
             if toward < 0:
                 jobs = [(state, mirror(pads)) for state, pads in jobs]
             tasks = [pool.submit(expand, free, state, pads, os.path.join(folder, f"{layer}-{i}"), way, toward)
