@@ -8,7 +8,8 @@ is hit or begins something else. In each, every worker keeps one state for each 
 one of them again and again, and presses buttons at random for a while, as explore.py does. A situation in which a
 Mechakoopa lies on its back, is carried, or flies up counts for more, in that order. While there is none, later
 is better, since all he can do is stay alive. The next stage goes on from the earliest end anyone found, and
-if nobody finds its end, the one before is searched again.
+if nobody finds its end, not in twice the time either, the one before is searched again: an early hit can mean
+a long wait for the next Mechakoopa, or be one that Mario does not live to use.
 """
 import argparse
 import os
@@ -135,13 +136,18 @@ def one_worker(console, state, until, chance, ends):
 def fight(consoles, folder, seconds, seed):
     """Every pad from here to his last hit. The first console stands where the fight begins."""
     chance = random.Random(seed)
-    states, ways = [os.path.join(folder, "0")], [[]]
+    states, ways, patience = [os.path.join(folder, "0")], [[]], 1
     consoles[0].save_file(states[0])
     with ThreadPoolExecutor(len(consoles)) as pool:
         for turn in range(1, 200):
-            until, ends = [time.time() + seconds], []
+            until, ends = [time.time() + seconds * patience], []
             seeds = [chance.random() for _ in consoles]
             list(pool.map(lambda c, s: one_worker(c, states[-1], until, random.Random(s), ends), consoles, seeds))
+            if not ends and patience == 1:
+                print("no end of this stage found; once more, for twice as long", flush=True)
+                patience = 2
+                continue
+            patience = 1
             if not ends:
                 print("no end of this stage found; back to the one before", flush=True)
                 if len(states) > 1:

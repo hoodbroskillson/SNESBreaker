@@ -245,6 +245,12 @@ that stands next to Roy counts for as much as one that hits him, and the 466 fra
 the third hit. So `--to-last-room` stops at the door, and explore.py fights from there. Four seeds of 150 seconds at
 most gave fights of 1224, 1530, 1512 and 1620 frames, where the first one found had taken 1618.
 
+Morton's Castle, the longest level, went from 8280 frames to 7306 that way much later. The beam found nothing to gain
+in the climb, but the last two screens below his door had taken 1908 frames, with walls that move at random. From
+the foot of them `explore.py` with `--aim` at the door found ways of 1260 and 1120 frames, and the beam made 1046 of the
+second. Without `--aim` it did not find the door: the furthest place from where he stood was the bottom of the shaft.
+Six more fights took 1116 to 1590 frames; the first one had taken 1221.
+
 ### Chocolate Island
 
 `tools/smw/chocolate-island.sbm` goes on from Roy's Castle, 144469 frames from power on, and ends on the map
@@ -297,17 +303,21 @@ upper track passes for one of the lower track, thousands of frames away.
 
 ### Bowser
 
-`tools/smw/whole-game.sbm` plays the game from power on to the credits in 195540 frames, about 54 minutes. It is the
+`tools/smw/whole-game.sbm` plays the game from power on to the credits in 194321 frames, about 54 minutes. It is the
 same way as the movies of the worlds above, made shorter as told below, then the front door of Bowser's castle and
 Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
 96 exits, as Bowser's castle does not count as one. It is a way through, and says nothing about the best time.
 
 | Part | first way | shortened |
 |---|---:|---:|
-| Front door to the roof | 5101 | 3454 |
-| The fight, to his last hit | 8031 | 7670 |
+| Front door to the roof | 5101 | 3390 |
+| The fight, to his last hit | 8031 | 7973 |
 
-Other runs of the same tool, from another arrival on the roof, took 8451, 8509 and 9041 frames for the fight.
+Fights found by the same tool from other arrivals on the roof took 7670, 8451, 8509, 8817 and 9041 frames. The one in
+the movie has the first round of the fight of 7670, which still played from the new arrival; its later rounds did not.
+A hit can come too early: once Mario hit him with a Mechakoopa kept from the round before, 1350 frames sooner than
+usual, and then had to live through a long wait for the next one, which the search did not manage in its time.
+So the tool searches a stage a second time, for twice as long, before it goes back to the one before.
 
 The way inside goes from the hall through one of its doors, from the second hall through another, and across one
 last long room to the roof. There `explore.py` gets nowhere, as there is nowhere to go, so the fight has a tool of its
@@ -341,6 +351,14 @@ back to the map with the same exits at the same place. Of the 31 levels after th
 them with no wait at all, castles with their bosses too, for 166 frames of waiting in all; two of them needed 62 and 44.
 The other two were searched again along the old way, and both came out shorter: Forest of Illusion 2 with 4168 frames,
 and the Sunken Ghost Ship with 4810 instead of 5691.
+
+When Morton's Castle had lost 974 frames, the 25 levels after it were moved the same way, 22 of them by waiting. Forest
+of Illusion 2 came down to 3984 this time, Valley of Bowser 3 from 2783 to 2400, and the ghost ship to 4747, of which the
+last room is the old presses after one frame of waiting. So a new search with the present tools gains more than
+moving does, even on levels that had been searched before.
+
+How big Mario is belongs to what must be the same at the end of a level. One way through the ghost ship ended with a
+big Mario, and the next level could no longer be played with the old presses.
 
 Two things had to change in `play.py` for that. From another moment the followed movie can end in Mario's death, and
 the search has to go on without it. And in the ghost ship a pipe stands against a wall: he lands six pixels too far
