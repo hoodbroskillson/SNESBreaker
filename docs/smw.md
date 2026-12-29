@@ -158,6 +158,14 @@ where the leaders gathered showed what `--along` had to learn:
 - **Tricks as a whole.** The keyhole of the Forest of Illusion lies under blocks that only a spin jump breaks, two of
   them one after the other, and no step of that looks like progress. When nothing gets further, a state that is where
   the movie once was may do what the movie did for the next 48 frames. That he has the key is part of the way too.
+- **A switch that is not needed.** On Chocolate Island 1 the old run stepped on a P switch in passing. The search
+  asked for the same switch at every place after it and stalled for 1,500 frames, with Mario next to the pipe he had
+  to enter. After fifty choices without progress it now stops asking for switches and vines, for fifty choices.
+- **Beside a pipe is not in it.** The old run's way down that pipe counted as places too, so standing next to it
+  looked as good as having entered. Going through a pipe is now a part of the way of its own.
+- **The sprint.** Mario runs at 48 only with a full run meter, and at 36 without. When a movie was followed the meter
+  counted for nothing, so the search gave it up for a lead of a frame or two. On Chocolate Island 1 it then trotted
+  nearly all the way, and took 2364 frames where the old run took 1893. A full meter now counts as 14 frames.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the

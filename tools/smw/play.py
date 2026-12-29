@@ -61,10 +61,12 @@ COINS, POINTS, SPINS = 0x0DBF, (0x0F34, 3), 0x140D    # the last is not 0 in a s
 WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, METER, AREA,
            SPRITES, SPRITE_X, WATER, ROOM, SWITCH, SPRITE_IS, BACKGROUND, CLIMBING, SCREEN, SECOND, DRIFT, HITS,
            WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS, COINS, POINTS, SPINS)
+PIPES = 5, 6    # what 7E0071 holds while he goes into a pipe or comes out of it
 DYING = 9
 
 TIRED = 6    # what a block loses of its score each time, where a frame along the way is worth 4
 TRICK = 48    # for so many frames he does what the movie did, when nothing else helps
+LOOSE = 50    # after so many choices without progress, and for as many, no switch or vine is asked for
 LAYERS = 1200
 SAVE = 20    # after so many choices the states are saved, to go back to
 
@@ -122,8 +124,9 @@ class Mario:
         and so does each block of a snake's way, which winds about, and a vine that has grown or a P switch that
         has come out of its block: where it is to be, he can stand without it too. And small or not: what comes after the level may depend on his size.
         And whether a P switch runs, as there may be a door only then.
+        And whether he goes through a pipe: right beside one he is not in it.
         And whether he carries a key."""
-        return self.room, self.hits, self.snake, self.power != 0, OPENED.intersection(self.items), self.switched, self.has_key
+        return self.room, self.hits, self.snake, self.power != 0, self.trigger in PIPES, OPENED.intersection(self.items), self.switched, self.has_key
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -318,7 +321,9 @@ class Kept:
         """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
         self.ahead = mario.ahead(toward)
-        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off
+        # Without a full run meter he is a quarter slower, and it takes over a hundred frames to fill, so it is worth
+        # some 14 frames of the way: else he gives it up for the least lead and trots all the way to the goal.
+        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed + mario.meter // 2 - off
 
 
 class Route:
@@ -328,10 +333,17 @@ class Route:
     def __init__(self, places, pads):
         self.pads = pads
         self.places = places
-        self.last = {}
+        self.last, self.anyhow = {}, {}
+        self.loose = False    # whether to count places also where the movie had a switch or vine and he has not
         self.last_room = places[-1][0][0] if places[-1][0][0] != places[0][0][0] else None
         for i, (part, x, y) in enumerate(places):
             self.last[part, x // self.NEAR, y // self.NEAR] = i + 1
+            self.anyhow[self.bare(part), x // self.NEAR, y // self.NEAR] = i + 1
+
+    @staticmethod
+    def bare(part):
+        *rest, opened, switched, key = part
+        return *rest, key
 
     def heading(self, along):
         """1 where that movie goes right, -1 where it goes back to the left: speed is only good that way."""
@@ -369,6 +381,8 @@ class Route:
         *rest, opened, switched, key = mario.part
         parts = {(*rest, o, s, k) for o in (opened, frozenset()) for s in (switched, False) for k in (key, False)}
         here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
+        if self.loose:
+            here = max(here, max(self.anyhow.get((self.bare(mario.part), x + i, y), 0) for i in (-1, 0, 1) for y in heights))
         # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
         return max(here, before - (20 if mario.in_air or not here else 100))
 
@@ -471,6 +485,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
     for console in consoles:
         free.put(console)
     with ThreadPoolExecutor(len(consoles)) as pool:
+        loose = 0
         layer, wide, saved, lost = -1, beam, [], 0    # `saved` is for when every state is lost, last at layer `lost`
         while (layer := layer + 1) < LAYERS:
             if way and layer % SAVE == 0 and (not saved or saved[-1][0] < layer):
@@ -480,6 +495,10 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             jobs = [(state, pads) for state in here
                     for pads in choices(state.mario, state.pads[-1] if state.pads else 0, hold_for, bool(way))
                     + (way.there(state.along, hold_for) if way else [])]
+            if way and way.loose != (layer - since >= LOOSE or layer < loose):
+                way.loose = not way.loose
+                loose = layer + LOOSE if way.loose else 0
+                print(f"{layer * hold_for} frames: {'any' if way.loose else 'only the same'} switches and vines count", flush=True)
             if way and layer - since >= 10 and layer % 3 == 0:
                 jobs += [(state, pads) for state in here for pads in way.onward(state.mario)]
             if toward < 0:
