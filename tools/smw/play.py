@@ -38,7 +38,7 @@ ROOM, BACKGROUND, SWITCH = (0xCE, 3), (0x68, 3), 0x14AD    # and the P switch's 
 SPRITE_IS = 0x14C8, 12    # 0 for a free place among the twelve
 ITEMS = 0x2F, 0x3E, 0x79, 0x80    # springboard, P switch, vine, key
 GHOSTS = 0xAF, 0xB0    # a block that follows him while he looks away, and a line of ghosts to spin on
-VINE = 0x79
+OPENED = frozenset((0x3E, 0x79))    # what comes out of a block when he hits it from below, and is needed then
 RAFT = 0x61    # one of the skulls of a raft on lava
 CLIMBING, SCREEN, SECOND = 0x74, 0x5B, (0x1E, 4)    # SECOND is where the second layer is,
 DRIFT = 0x144A, 4                                   # and this is how fast it moves
@@ -113,10 +113,10 @@ class Mario:
     @property
     def part(self):
         """Which part of the level this is. A fight takes him over the same ground again, so each hit begins a new one,
-        and so does each block of a snake's way, which winds about, and a vine that has grown: where it is to be, he can
-        stand without it too. And small or not: what comes after the level may depend on his size.
+        and so does each block of a snake's way, which winds about, and a vine that has grown or a P switch that
+        has come out of its block: where it is to be, he can stand without it too. And small or not: what comes after the level may depend on his size.
         And whether a P switch runs, as there may be a door only then."""
-        return self.room, self.hits, self.snake, self.power != 0, VINE in self.items, self.switched
+        return self.room, self.hits, self.snake, self.power != 0, OPENED.intersection(self.items), self.switched
 
     def boss(self):
         """Which block the boss of the castle is on, and his phase, if there is one."""
@@ -348,10 +348,10 @@ class Route:
         x = mario.x // self.NEAR
         # On top of a pipe is not in it, and right under a ledge is not on it, but he may fly over the way.
         heights = {(mario.y + j) // self.NEAR for j in (-6, 0, self.NEAR if mario.in_air else 6)}
-        # A vine that is out of sight is not seen, so where one has grown the movie may have been here without it.
+        # A vine or switch that is out of sight is not seen, so where one is the movie may have been here without it.
         # Its switch may also have run out sooner.
-        *rest, vine, switched = mario.part
-        parts = {(*rest, v, s) for v in (vine, False) for s in (switched, False)}
+        *rest, opened, switched = mario.part
+        parts = {(*rest, o, s) for o in (opened, frozenset()) for s in (switched, False)}
         here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
         # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
         return max(here, before - (20 if mario.in_air or not here else 100))

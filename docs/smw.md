@@ -150,7 +150,8 @@ where the leaders gathered showed what `--along` had to learn:
 - **Water is no worse than land** where the way goes through it, and each stroke is a new press of B. Before that
   the leaders hopped about above a pool in Vanilla Dome 2 that they had to dive into.
 - **Whether a P switch runs** is a part of the way: the last door of a ghost house in Vanilla Dome is there only then,
-  and leaders a thousand frames ahead stood where it would have been.
+  and leaders a thousand frames ahead stood where it would have been. So is a switch that has come out of
+  its block, or the leaders land on top of the block and pass on.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
@@ -161,6 +162,8 @@ Not every lost lead is a fault. In Vanilla Dome 1 the sand sinks into the lava a
 Morton's shaft the walls move, so whoever comes early waits. And some tricks can't be found again by a search like this:
 in Vanilla Dome 1 a kicked shell breaks the wall. When the start of a level moves, it is then best to wait on the map for
 as many frames as let the old presses go furthest, and to search from there.
+Nor does it know what a detour was for: in that ghost house the switch turns the coins about the door to blocks, so some
+have to be taken first, and the search that ran straight to the switch stood before a walled-in door.
 
 ### Donut Plains
 
