@@ -144,7 +144,14 @@ where the leaders gathered showed what `--along` had to learn:
 - **A door is a few pixels wide**, so of two states equally far, the one nearer to where the movie stood is better.
 - **His size** is a part of the way: a level that ends with a mushroom spoils the presses kept for later levels.
 
-With these the ghost house takes 2828 frames instead of 3896, from map to map.
+- **Right under a ledge is not on it**, and a jump that brushes past a ledge soon loses the credit for it.
+- **A run-up means going back.** A gap high in Morton's shaft can't be reached by a jump from standing, and the
+  leaders tried just that for hundreds of frames. Now a place counts for less the longer the leaders stay in it.
+- **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
+
+With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
+way just found, as that shows how to take each hard place at once: Morton's boss room was reached after 6143 frames
+before, 5908 in the first pass and 4304 in the second.
 
 ### Donut Plains
 

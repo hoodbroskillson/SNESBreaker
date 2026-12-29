@@ -60,6 +60,7 @@ WATCHED = (MODE, TRIGGER, X_SPEED, Y_SPEED, PLACE, IN_AIR, POWER, END_TIMER, MET
            WHICH_KID, LOOK, PIPE_HITS, PHASE, KEYHOLE, SPRITE_Y, SCREENS)
 DYING = 9
 
+TIRED = 6    # what a block loses of its score each time, where a frame along the way is worth 4
 LAYERS = 1200
 SWIMMING = 400    # what it costs to be in the water, where he is slow and hard to get out
 
@@ -135,6 +136,9 @@ class Mario:
     def score(self, toward):
         """How far he is, and a guess at what his speed and a full run meter are worth later."""
         return self.ahead(toward) + 2 * toward * self.x_speed + self.meter // 4
+
+    def block(self):
+        return self.part, self.x // 16, self.y // 16
 
     def cell(self):
         """States in one cell are nearly alike, so only one of them is kept."""
@@ -340,14 +344,14 @@ class Route:
     def along(self, mario, before):
         """How many frames that movie takes to come as far as this. Away from it, less and less."""
         x = mario.x // self.NEAR
-        # Where he stands matters more than where he flies: on top of a pipe is not in it.
-        off = self.NEAR if mario.in_air else 6
-        heights = {(mario.y + j) // self.NEAR for j in (-off, 0, off)}
+        # On top of a pipe is not in it, and right under a ledge is not on it, but he may fly over the way.
+        heights = {(mario.y + j) // self.NEAR for j in (-6, 0, self.NEAR if mario.in_air else 6)}
         # A vine that is out of sight is not seen, so where one has grown the movie may have been here without it.
         room, hits, snake, _, big = mario.part
         parts = {mario.part, (room, hits, snake, False, big)}
-        return max([before - 20] + [self.last.get((part, x + i, y), 0)
-                                    for part in parts for i in (-1, 0, 1) for y in heights])
+        here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
+        # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
+        return max(here, before - (20 if mario.in_air or not here else 100))
 
 
 def read(path):
@@ -400,7 +404,7 @@ def choose(made, beam):
             parts[part] += 1
             here.append(state)
     blocks = set()
-    for state in sorted(made, key=lambda s: -(s.along or s.ahead)):
+    for state in sorted(made, key=lambda s: -(s.score if s.along else s.ahead)):
         block = state.mario.x // 16, state.mario.y // 16
         if len(here) < beam and not state.mario.in_air and block not in blocks and state not in here:
             blocks.add(block)
@@ -421,6 +425,7 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
     consoles[0].save_file(start)
     here = [Kept(start, Mario(consoles[0].step(0, 0)), [], 0, toward)]
     guide = furthest = here[0]
+    been = Counter()    # for how many choices the best states have hung about each block
     since, reached = 0, {}    # how far he came in each room, as a door may lead back to one
     free = queue.SimpleQueue()
     for console in consoles:
@@ -456,9 +461,17 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             for state in sorted((s for s in made if s.mario.ended), key=lambda s: s.mario.ended):
                 if survives(consoles[0], Mario(consoles[0].load_file(state.path))):
                     return state.pads
+            if way:    # what stays in one place too long may have to go back for a run-up
+                for state in made:
+                    state.score -= TIRED * been[state.mario.block()]
             here = choose(made, beam)
-            ahead = max(here, key=lambda s: s.ahead)
-            room, far = ahead.mario.room, toward * ahead.mario.at
+            been.update({state.mario.block() for state in here})
+            if way:    # it may go up a shaft, or back
+                ahead = max(here, key=lambda s: s.along)
+                room, far = None, ahead.along
+            else:
+                ahead = max(here, key=lambda s: s.ahead)
+                room, far = ahead.mario.room, toward * ahead.mario.at
             if room not in reached or far > reached[room]:
                 reached[room] = far
                 furthest, since = ahead, layer
