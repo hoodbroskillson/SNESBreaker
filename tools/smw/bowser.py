@@ -8,8 +8,9 @@ is hit or begins something else. In each, every worker keeps one state for each 
 one of them again and again, and presses buttons at random for a while, as explore.py does. A situation in which a
 Mechakoopa lies on its back, is carried, or flies up counts for more, in that order. While there is none, later
 is better, since all he can do is stay alive. The next stage goes on from the earliest end anyone found, and
-if nobody finds its end, not in twice the time either, the one before is searched again: an early hit can mean
-a long wait for the next Mechakoopa, or be one that Mario does not live to use.
+if nobody finds its end, not in twice the time either, the one before is searched again. An early hit can mean
+a long wait for the next Mechakoopa, or be one that Mario does not live to use. So after the first hit of a round
+the search goes on from one that leaves a Mechakoopa ready, and tries four others before it searches again.
 """
 import argparse
 import os
@@ -32,6 +33,8 @@ ON_ITS_BACK, FLYING, CARRIED = 9, 10, 11
 AIR = 150          # a Mechakoopa above this was thrown up
 ROOF = 0           # the slot of the state where the fight begins; the others are the workers'
 SOONER = 30        # seconds for the others to find an earlier end of the stage
+FIRST_HITS = 30    # so many ways to the first hit of a round are looked at
+READY = 70         # frames that each step in `help` is worth then
 LAST_SCENE = 6000  # frames in which the credits must have begun
 
 
@@ -133,17 +136,33 @@ def one_worker(console, state, until, chance, ends):
         console.drop(slot)
 
 
+def in_order(console, state, ends):
+    """The ends of a stage, the one to go on from first. For most that is the earliest. After the first hit of a
+    round the next Mechakoopa counts too: with none left there is a wait for one, and best is one on its back."""
+    ends = sorted(ends, key=lambda end: end[0])
+    if not ends[0][2] or ends[0][2][0] != 1:
+        return ends[:1]
+    different, some = {}, []
+    for end in ends[:60]:
+        different.setdefault((end[0], len(end[1]), tuple(end[1][-60:])), end)
+    for end in list(different.values())[:FIRST_HITS]:
+        console.load_file(state)
+        console.play(end[1])
+        some.append((end[0] - READY * Situation(console.step(0, 0)).help[0], len(some), end))
+    return [end for _, _, end in sorted(some)[:5]]
+
+
 def fight(consoles, folder, seconds, seed):
     """Every pad from here to his last hit. The first console stands where the fight begins."""
     chance = random.Random(seed)
-    states, ways, patience = [os.path.join(folder, "0")], [[]], 1
+    states, ways, patience, others = [os.path.join(folder, "0")], [[]], 1, []
     consoles[0].save_file(states[0])
     with ThreadPoolExecutor(len(consoles)) as pool:
         for turn in range(1, 200):
             until, ends = [time.time() + seconds * patience], []
             seeds = [chance.random() for _ in consoles]
             list(pool.map(lambda c, s: one_worker(c, states[-1], until, random.Random(s), ends), consoles, seeds))
-            if not ends and patience == 1:
+            if not ends and patience == 1 and not others:
                 print("no end of this stage found; once more, for twice as long", flush=True)
                 patience = 2
                 continue
@@ -153,8 +172,12 @@ def fight(consoles, folder, seconds, seed):
                 if len(states) > 1:
                     states.pop()
                     ways.pop()
-                continue
-            _, pads, stage = min(ends, key=lambda end: end[0])
+                if not others:
+                    continue
+                print("another first hit instead", flush=True)
+                _, pads, stage = others.pop(0)
+            else:
+                (_, pads, stage), *others = in_order(consoles[0], states[-1], ends)
             consoles[0].load_file(states[-1])
             consoles[0].play(pads)
             states.append(os.path.join(folder, str(turn)))

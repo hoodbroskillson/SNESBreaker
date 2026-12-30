@@ -375,7 +375,7 @@ upper track passes for one of the lower track, thousands of frames away.
 
 ### Bowser
 
-`tools/smw/whole-game.sbm` plays the game from power on to the credits in 182800 frames, about 51 minutes. It is the
+`tools/smw/whole-game.sbm` plays the game from power on to the credits in 178772 frames, about 50 minutes. It is the
 same way as the movies of the worlds above, made shorter as told below, then the front door of Bowser's castle and
 Bowser. It ends with 7E0100 at 1B and 7E13C6 at 8. It finds 35 of the
 96 exits, as Bowser's castle does not count as one. It is a way through, and says nothing about the best time.
@@ -416,6 +416,10 @@ Two mistakes in how it chose are worth knowing. When only states without a Mecha
 turned away from every state that had one. And with one state for each 120 frames it did not live through the
 flames, as whoever stood in the wrong place first held the only seat; with 24 frames it took seconds.
 
+A third cost the most time. Going on from the earliest first hit of a round, the second often took 300 to 700 frames
+more, or was not found at all, as no Mechakoopa was left. Counting one that lies on its back after the first hit as
+worth 70 frames, the last two hits came down from 1205 to 1074 frames in the first try.
+
 ### When an early level gets shorter
 
 A level made shorter later on leaves every level after it to begin at another moment. After the first world lost 312
@@ -436,7 +440,15 @@ gained no more, with all that is told under "The search". Together they lost 109
 and the fight 560. The most came from Morton's castle (9844 to 7992 frames, from map to map), Lemmy's (10149 to 8355),
 Donut Ghost House (3896 to 2828) and Chocolate Island 4 (6298 to 5492). Four levels got 1 to 38 frames longer, as the old
 presses no longer worked and nothing better was found. The sprint was only counted from Chocolate Island 1 on, so
-the levels before it can probably lose more.
+the levels before it could probably lose more.
+
+They did. Searched again they lost 3182 frames, most of them Morton's castle (610), Forest of Illusion 3 (503), Ludwig's
+castle (484) and Lemmy's (492). All 31 were then gone over once more, with the tests for loops, for another 878 frames,
+and Bowser's fight, searched round by round with several tries at each, came out 33 frames longer than before. A lead won in
+a level can still be worth nothing: in some castles moving walls held him up until the old run had caught up.
+
+To move the presses to Bowser's roof it was enough to search the last 60 frames again. In Wendy's castle 17 frames of
+waiting on the map paid for themselves, as he then came to its traps at a better moment.
 
 Why did waiting not always help? The game skips a beat when a frame has too much to do, and whether it does can depend
 on things as small as the digits of the score. In Morton's castle the old run had such a slow frame after 4030 frames
