@@ -494,10 +494,11 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
         free.put(console)
     with ThreadPoolExecutor(len(consoles)) as pool:
         loose = 0
+        waiting = []    # states that took longer than one choice, as through a door, until the others have come to that frame
         layer, wide, saved, lost = -1, beam, [], 0    # `saved` is for when every state is lost, last at layer `lost`
         while (layer := layer + 1) < LAYERS:
-            if way and layer % SAVE == 0 and (not saved or saved[-1][0] < layer):
-                saved.append((layer, copies(here, folder, f"saved-{layer}"), copies([guide] if guide else [], folder, f"guide-{layer}")))
+            if way and here and layer % SAVE == 0 and (not saved or saved[-1][0] < layer):
+                saved.append((layer, copies(here + waiting, folder, f"saved-{layer}"), copies([guide] if guide else [], folder, f"guide-{layer}")))
                 if layer > lost + SAVE:
                     wide = beam
             jobs = [(state, pads) for state in here
@@ -526,12 +527,30 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                     made.append(guide)
                 else:    # begun at another moment than the movie was, it can end in his death; the places still show the way
                     print(f"{(layer + 1) * hold_for} frames: the movie dies here, the search goes on without it", flush=True)
+            # Without this a door would cost no time: he took every one he could, and came to the goal 600 frames later.
+            frame = (layer + 1) * hold_for
+            crowd = Counter((state.mario.block(), len(state.pads) // 32) for state in waiting)
+            for state in sorted(made, key=lambda s: len(s.pads)):
+                if len(state.pads) > frame:
+                    spot = state.mario.block(), len(state.pads) // 32
+                    if crowd[spot] < 3:
+                        crowd[spot] += 1
+                        waiting.append(state)
+                    else:
+                        os.remove(state.path)
+            made = [state for state in made + waiting if len(state.pads) <= frame]
+            waiting = [state for state in waiting if len(state.pads) > frame]
+            if not made and waiting:
+                here = []
+                continue
             if not made and len(saved) > 1 and wide < 5 * beam:    # back a little, and wider
                 lost, wide = max(lost, layer), wide + beam
                 saved = saved[:-1] if saved[-1][0] > layer - SAVE // 2 or wide > 2 * beam else saved
                 layer, here, guide = saved[-1]
                 here = copies(here, folder, f"again-{layer}-{wide}")
                 guide = next(iter(copies(guide, folder, f"again-guide-{layer}-{wide}")), None)
+                waiting = [state for state in here if len(state.pads) > layer * hold_for]
+                here = [state for state in here if len(state.pads) <= layer * hold_for]
                 if guide:
                     here.append(guide)
                 print(f"all were lost, so back to {layer * hold_for} frames with {wide} states", flush=True)

@@ -168,6 +168,10 @@ where the leaders gathered showed what `--along` had to learn:
   nearly all the way, and took 2364 frames where the old run took 1893. Giving it up once cost 36 frames. When a full
   meter counted as 28 frames for all states, none would slow down to climb a ledge. So it counts for one half of them,
   and not for the other. That gave 1884 frames, and 1830 in the next pass.
+- **The same clock for all.** The search goes on choice by choice, and a choice that led through a door took a hundred
+  frames more than the others but counted the same. So it took every door it found: given a way to Morton's room of
+  4255 frames, it came back with one of 4858. Now such a state waits aside until the others have come to that
+  frame, and the same search gave 4060.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
