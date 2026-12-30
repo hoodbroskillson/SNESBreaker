@@ -415,6 +415,12 @@ Donut Ghost House (3896 to 2828) and Chocolate Island 4 (6298 to 5492). Four lev
 presses no longer worked and nothing better was found. The sprint was only counted from Chocolate Island 1 on, so
 the levels before it can probably lose more.
 
+Why did waiting not always help? The game skips a beat when a frame has too much to do, and whether it does can depend
+on things as small as the digits of the score. In Morton's castle the old run had such a slow frame after 4030 frames
+and the moved one did not, so from there each press came a frame late, and Mario fell. 7E0013 counts the frames
+the game has really worked through. When each press is given for one step of that count instead of one frame of the
+console, the old presses play the castle to its end with no wait at all, in 7990 frames instead of 7992.
+
 How big Mario is belongs to what must be the same at the end of a level. One way through the ghost ship ended with a
 big Mario, and the next level could no longer be played with the old presses.
 
