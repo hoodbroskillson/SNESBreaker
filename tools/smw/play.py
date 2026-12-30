@@ -70,6 +70,8 @@ TRICK = 48    # for so many frames he does what the movie did, when nothing else
 LOOSE = 50    # after so many choices without progress, and for as many, no switch or vine is asked for
 LAYERS = 1200
 LEAP = 120    # so many frames of the way can count at once if no detour is to be skipped
+PAST = 450    # so far beyond a loop he has to come for it to count as not needed. 200 was too little: in a tower a later part of
+              # the way can be close by, on the other side of a floor
 LOOP = 90    # a way that comes back to a place so many frames later may do without what is between
 SAVE = 20    # after so many choices the states are saved, to go back to
 
@@ -646,7 +648,7 @@ def without_loops(consoles, way, into=None):
             short, back = way.without(first, last), max(0, first - 24)
             rest = Route(short.places[back:], short.pads[back:])
             rest.leap = LEAP
-            until = min(first - back + 200, len(rest.places) - 2)
+            until = min(first - back + PAST, len(rest.places) - 2)
             console.load_file(start)
             if back:
                 console.play(way.pads[:back])

@@ -178,7 +178,7 @@ where the leaders gathered showed what `--along` had to learn:
   With `--every-detour` no more than 120 frames of the way count at once, so it only runs the same way faster.
 - **Loops.** Neither way of following sees a long detour that is not needed among others that are. Where the way comes
   back to a place 90 frames later or more, `--without-loops` leaves out what is between and searches on from there for
-  200 frames. In Donut Ghost House he ran past a door to the wall behind it and came back 246 frames later to open it. A
+  450 frames. In Donut Ghost House he ran past a door to the wall behind it and came back 246 frames later to open it. A
   ride round a rail in Donut Plains is needed: there he was stuck without it.
 - **Doors at a run.** He is before a door for a few frames only, and one choice pressed up once. Where the way presses
   up, the search now taps it all through a choice.
