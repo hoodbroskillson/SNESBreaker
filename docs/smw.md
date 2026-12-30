@@ -172,6 +172,10 @@ where the leaders gathered showed what `--along` had to learn:
   frames more than the others but counted the same. So it took every door it found: given a way to Morton's room of
   4255 frames, it came back with one of 4858. Now such a state waits aside until the others have come to that
   frame, and the same search gave 4060.
+- **Detours that are needed.** The search skips a detour of the old run if it can, which is where most gains come from.
+  In the ghost house of Vanilla Dome it was one: before the switch he takes the coins from around a door that it would
+  turn to blocks, and nothing the search sees tells that. Twice it lost a lead of 600 frames before the walled-in door.
+  With `--every-detour` no more than 120 frames of the way count at once, so it only runs the same way faster.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the

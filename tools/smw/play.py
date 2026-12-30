@@ -25,6 +25,7 @@ import shutil
 import sys
 import tempfile
 import time
+from bisect import bisect
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 
@@ -68,6 +69,7 @@ TIRED = 6    # what a block loses of its score each time, where a frame along th
 TRICK = 48    # for so many frames he does what the movie did, when nothing else helps
 LOOSE = 50    # after so many choices without progress, and for as many, no switch or vine is asked for
 LAYERS = 1200
+LEAP = 120    # so many frames of the way can count at once if no detour is to be skipped
 SAVE = 20    # after so many choices the states are saved, to go back to
 
 
@@ -338,11 +340,16 @@ class Route:
         self.pads = pads
         self.places = places
         self.last, self.anyhow = {}, {}
+        # If set, no more than so many frames of the way can be skipped at once. A detour may have been for something that
+        # nothing here shows, as coins taken from around a door before a switch turns them to blocks.
+        self.leap = None
+        self.visits = {}
         self.loose = False    # whether to count places also where the movie had a switch or vine and he has not
         self.last_room = places[-1][0][0] if places[-1][0][0] != places[0][0][0] else None
         for i, (part, x, y) in enumerate(places):
             self.last[part, x // self.NEAR, y // self.NEAR] = i + 1
             self.anyhow[self.bare(part), x // self.NEAR, y // self.NEAR] = i + 1
+            self.visits.setdefault((part, x // self.NEAR, y // self.NEAR), []).append(i + 1)
 
     @staticmethod
     def bare(part):
@@ -384,8 +391,13 @@ class Route:
         # Its switch may also have run out sooner.
         *rest, opened, switched, key = mario.part
         parts = {(*rest, o, s, k) for o in (opened, frozenset()) for s in (switched, False) for k in (key, False)}
-        here = max(self.last.get((part, x + i, y), 0) for part in parts for i in (-1, 0, 1) for y in heights)
-        if self.loose:
+        spots = [(part, x + i, y) for part in parts for i in (-1, 0, 1) for y in heights]
+        if self.leap:
+            found = [self.visits[spot] for spot in spots if spot in self.visits]
+            here = max((times[n - 1] for times in found if (n := bisect(times, before + self.leap))), default=0)
+        else:
+            here = max(self.last.get(spot, 0) for spot in spots)
+        if self.loose and not self.leap:
             here = max(here, max(self.anyhow.get((self.bare(mario.part), x + i, y), 0) for i in (-1, 0, 1) for y in heights))
         # He may have flown past a ledge and fallen back: standing on the way again, he soon loses the credit for it.
         return max(here, before - (20 if mario.in_air or not here else 100))
@@ -638,6 +650,7 @@ def main():
     parser.add_argument("--after", help="a movie to go on from")
     parser.add_argument("--along", help="a movie whose way through the level to follow")
     parser.add_argument("--to-last-room", action="store_true", help="with --along: stop where its last room begins")
+    parser.add_argument("--every-detour", action="store_true", help="with --along: skip no part of its way")
     parser.add_argument("--beam", type=int, default=10, help="how many states to keep")
     parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -651,6 +664,8 @@ def main():
     print(after(console, options.after, options.level) if options.after else menus(console), flush=True)
     console.save(1)
     way = route(console, options.along) if options.along else None
+    if way and options.every_detour:
+        way.leap = LEAP
     console.load(1)
     with tempfile.TemporaryDirectory() as folder:
         try:
