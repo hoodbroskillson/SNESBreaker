@@ -70,6 +70,7 @@ TRICK = 48    # for so many frames he does what the movie did, when nothing else
 LOOSE = 50    # after so many choices without progress, and for as many, no switch or vine is asked for
 LAYERS = 1200
 LEAP = 120    # so many frames of the way can count at once if no detour is to be skipped
+STRAGGLE = 1000    # if all are so many frames of the way behind the furthest, they do not count
 PAST = 450    # so far beyond a loop he has to come for it to count as not needed. 200 was too little: in a tower a later part of
               # the way can be close by, on the other side of a floor
 LOOP = 90    # a way that comes back to a place so many frames later may do without what is between
@@ -579,6 +580,12 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                         os.remove(state.path)
             made = [state for state in made + waiting if len(state.pads) <= frame]
             waiting = [state for state in waiting if len(state.pads) > frame]
+            # Stragglers must not hide that all who came far are lost. The others may be on a detour of their own.
+            if way and made and max(state.along for state in made + waiting) < furthest.along - STRAGGLE:
+                print(f"{frame} frames: only stragglers are left", flush=True)
+                for state in made:
+                    os.remove(state.path)
+                made, guide = [], None
             if not made and waiting:
                 here = []
                 continue

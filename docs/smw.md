@@ -178,8 +178,12 @@ where the leaders gathered showed what `--along` had to learn:
   With `--every-detour` no more than 120 frames of the way count at once, so it only runs the same way faster.
 - **Loops.** Neither way of following sees a long detour that is not needed among others that are. Where the way comes
   back to a place 90 frames later or more, `--without-loops` leaves out what is between and searches on from there for
-  450 frames. In Donut Ghost House he ran past a door to the wall behind it and came back 246 frames later to open it. A
-  ride round a rail in Donut Plains is needed: there he was stuck without it.
+  450 frames. A ride round a rail in Donut Plains is needed: there he was stuck without it. But what a loop was for can
+  show much later, and then only the search to the goal tells. In the ghost house of Vanilla Dome he runs past a door to
+  the wall and back, 246 frames, and without that he was well ahead for 1700 frames. Then he stood before the last
+  door, which is at that same wall: the coins he had not taken there were blocks around it.
+- **Stragglers.** If all who came far are lost, the search goes back a little and keeps more states. A few that had
+  stayed far behind used to hide that it had to. Now it goes back when no state is within 1000 frames of the furthest.
 - **Doors at a run.** He is before a door for a few frames only, and one choice pressed up once. Where the way presses
   up, the search now taps it all through a choice.
 - **No credit is not a new start.** A state that had lost all credit along the way was scored as if there were no way to
