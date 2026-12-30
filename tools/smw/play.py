@@ -70,6 +70,7 @@ TRICK = 48    # for so many frames he does what the movie did, when nothing else
 LOOSE = 50    # after so many choices without progress, and for as many, no switch or vine is asked for
 LAYERS = 1200
 LEAP = 120    # so many frames of the way can count at once if no detour is to be skipped
+LOOP = 90    # a way that comes back to a place so many frames later may do without what is between
 SAVE = 20    # after so many choices the states are saved, to go back to
 
 
@@ -319,11 +320,12 @@ class Stuck(Exception):
 class Kept:
     """A state in a file, so that any console can go on from it."""
 
-    def __init__(self, path, mario, pads, along=0, toward=1, heading=1, off=0):
-        """`toward` is 1 if the way is to the right, and -1 if it is to the left."""
+    def __init__(self, path, mario, pads, along=0, toward=1, heading=1, off=0, follows=False):
+        """`toward` is 1 if the way is to the right, and -1 if it is to the left. If he
+        `follows` a way, only how far along it he is counts, also when he has gone so far from it that this is nothing."""
         self.path, self.mario, self.pads, self.along = path, mario, pads, along
         self.ahead = mario.ahead(toward)
-        self.score = mario.score(toward) if along == 0 else along * 4 + heading * mario.x_speed - off
+        self.score = mario.score(toward) if along == 0 and not follows else along * 4 + heading * mario.x_speed - off
 
     @property
     def sprint(self):
@@ -351,6 +353,25 @@ class Route:
             self.anyhow[self.bare(part), x // self.NEAR, y // self.NEAR] = i + 1
             self.visits.setdefault((part, x // self.NEAR, y // self.NEAR), []).append(i + 1)
 
+    def loops(self, least=LOOP):
+        """Where he comes back to a place he had been at before, as (from, to), the longest first, no two sharing a frame.
+        What he went for may be needed, as a switch, or not."""
+        been = {}
+        for i, (part, x, y) in enumerate(self.places):
+            been.setdefault((self.bare(part), x // self.NEAR, y // self.NEAR), []).append(i + 1)
+        spans = sorted(((times[0], times[-1]) for times in been.values() if times[-1] - times[0] >= least),
+                       key=lambda span: span[0] - span[1])
+        found = []
+        for start, end in spans:
+            if all(end <= other[0] or start >= other[1] for other in found):
+                found.append((start, end))
+        return found
+
+    def without(self, start, end):
+        """The same way with this loop left out, but for its last frames: with them he may have opened a door."""
+        end = max(start, end - 16)
+        return Route(self.places[:start] + self.places[end:], self.pads[:start] + self.pads[end:])
+
     @staticmethod
     def bare(part):
         *rest, opened, switched, key = part
@@ -371,6 +392,9 @@ class Route:
         found = [self.pads[max(0, at):max(0, at) + hold] for at in (along, along - hold)]
         if any(pad & LEFT for pad in self.pads[max(0, along - 2 * hold):along + 3 * hold]):    # the way goes back here
             found += [[LEFT | Y | B] * hold, [LEFT | Y] * hold]
+        if any(pad & UP for pad in self.pads[max(0, along - 2 * hold):along + 6 * hold]):    # maybe a door
+            # It opens only within a few pixels and when UP goes down, and at a run he is past it in no time.
+            found += [[way | UP, way] * (hold // 2) for way in (0, LEFT, RIGHT)]
         return [pads for n, pads in enumerate(found) if len(pads) == hold and pads not in found[:n]]
 
     def onward(self, mario):
@@ -436,7 +460,7 @@ def expand(free, state, pads, path, way, toward, known=False):
         console.save_file(path)
         along = way.along(mario, state.along) if way else 0
         return Kept(path, mario, state.pads + pads, along, toward,
-                    way.heading(along) if way else 1, way.off(mario, along) if way else 0)
+                    way.heading(along) if way else 1, way.off(mario, along) if way else 0, way is not None)
     finally:
         free.put(console)
 
@@ -491,13 +515,14 @@ def copies(states, folder, name):
     return made
 
 
-def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, into=None):
+def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, into=None, until=None):
     """Returns the pads that end the level, or that lead into the room `into` if that is given, from the first
     console as it stands. When he came no further for `patience` choices, or every state is lost, this raises
-    Stuck. `toward` is 1 to run right, and -1 to run left."""
+    Stuck. `toward` is 1 to run right, and -1 to run left. With `until` it is enough to come so many frames along
+    the way."""
     start = os.path.join(folder, "start")
     consoles[0].save_file(start)
-    here = [Kept(start, Mario(consoles[0].step(0, 0)), [], 0, toward)]
+    here = [Kept(start, Mario(consoles[0].step(0, 0)), [], 0, toward, follows=way is not None)]
     guide = furthest = here[0]
     been = Counter()    # for how many choices the best states have hung about each block
     since, reached = 0, {}    # how far he came in each room, as a door may lead back to one
@@ -580,6 +605,9 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
             if way:    # what stays in one place too long may have to go back for a run-up
                 for state in made:
                     state.score -= TIRED * been[state.mario.block()]
+            there = [s for s in made if until and s.along >= until]
+            if there:
+                return min(there, key=lambda s: len(s.pads)).pads
             here = choose(made, wide, 3 if layer - since < 10 else 10)    # more if he comes no further
             been.update({state.mario.block() for state in here})
             if way:    # it may go up a shaft, or back
@@ -604,6 +632,34 @@ def search(consoles, beam, hold_for, folder, way, patience=LAYERS, toward=1, int
                       f"{len(here)} states" + (f", {here[0].along} along" if way else "")
                       + (f", the movie {guide.along}" if way and guide else ""), flush=True)
     raise Stuck(furthest.pads)
+
+
+def without_loops(consoles, way, into=None):
+    """The way without those of its loops that he gets on without. For each it plays the movie up to there, from the
+    console as it stands, and searches on along the rest. That he comes some way along it does not show that nothing
+    of the loop is needed later, so the way that is left has to be searched to its end."""
+    console, left = consoles[0], way
+    with tempfile.TemporaryDirectory() as folder:
+        start = os.path.join(folder, "level")
+        console.save_file(start)
+        for first, last in sorted(way.loops(), reverse=True):    # from the end, so that the frames before keep their numbers
+            short, back = way.without(first, last), max(0, first - 24)
+            rest = Route(short.places[back:], short.pads[back:])
+            rest.leap = LEAP
+            until = min(first - back + 200, len(rest.places) - 2)
+            console.load_file(start)
+            if back:
+                console.play(way.pads[:back])
+            try:
+                took = len(search(consoles, 16, 8, folder, rest, patience=28, into=into, until=until))
+                saved = len(way.places) - len(short.places) + until - took
+            except Stuck:
+                saved = 0
+            print(f"without the loop of {last - first} frames at {first}: {f'{saved} saved' if saved else 'he is stuck'}", flush=True)
+            if saved > 24:
+                left = left.without(first, last)
+        console.load_file(start)
+    return left
 
 
 def finish(console, pads, movie, pictures=None):
@@ -651,6 +707,7 @@ def main():
     parser.add_argument("--along", help="a movie whose way through the level to follow")
     parser.add_argument("--to-last-room", action="store_true", help="with --along: stop where its last room begins")
     parser.add_argument("--every-detour", action="store_true", help="with --along: skip no part of its way")
+    parser.add_argument("--without-loops", action="store_true", help="with --along: first see which of its loops he can do without")
     parser.add_argument("--beam", type=int, default=10, help="how many states to keep")
     parser.add_argument("--hold", type=int, default=8, help="frames for which one choice is held")
     parser.add_argument("--workers", type=int, default=os.cpu_count())
@@ -664,9 +721,12 @@ def main():
     print(after(console, options.after, options.level) if options.after else menus(console), flush=True)
     console.save(1)
     way = route(console, options.along) if options.along else None
+    console.load(1)
+    if way and options.without_loops:
+        way = without_loops(consoles, way, way.last_room if options.to_last_room else None)
+        console.load(1)
     if way and options.every_detour:
         way.leap = LEAP
-    console.load(1)
     with tempfile.TemporaryDirectory() as folder:
         try:
             into = way.last_room if way and options.to_last_room else None

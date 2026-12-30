@@ -176,6 +176,17 @@ where the leaders gathered showed what `--along` had to learn:
   In the ghost house of Vanilla Dome it was one: before the switch he takes the coins from around a door that it would
   turn to blocks, and nothing the search sees tells that. Twice it lost a lead of 600 frames before the walled-in door.
   With `--every-detour` no more than 120 frames of the way count at once, so it only runs the same way faster.
+- **Loops.** Neither way of following sees a long detour that is not needed among others that are. Where the way comes
+  back to a place 90 frames later or more, `--without-loops` leaves out what is between and searches on from there for
+  200 frames. In Donut Ghost House he ran past a door to the wall behind it and came back 246 frames later to open it. A
+  ride round a rail in Donut Plains is needed: there he was stuck without it.
+- **Doors at a run.** He is before a door for a few frames only, and one choice pressed up once. Where the way presses
+  up, the search now taps it all through a choice.
+- **No credit is not a new start.** A state that had lost all credit along the way was scored as if there were no way to
+  follow, by its place in pixels, which is far more. In a search from the middle of a level it won over all others.
+- **What a thing is for.** In Forest of Illusion 3 a springboard has to be brought to a pipe eight blocks high. The board
+  is not in what the search sees, so he went back and forth for 300 frames around it. A small search that scores how far
+  the board has come had him over the pipe at frame 898 instead of 1341.
 - **In a shaft** he comes no further to the right, so how far along the way he is decides when to give up.
 
 With these the ghost house takes 2828 frames instead of 3896, from map to map. It also pays to search again along the
