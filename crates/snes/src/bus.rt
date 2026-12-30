@@ -19,6 +19,12 @@ fn wram_place(addr: u32) -> Option<usize> {
     }
 }
 
+/// True for the program's memory and WRAM: only the CPU and DMA change it, and to read it does nothing else.
+pub fn plain(addr: u32) -> bool {
+    let low = addr & 0xFFFF;
+    !system_bank(addr) || low < 0x2000 || low >= 0x6000
+}
+
 impl Snes {
     /// A cycle's length in master clocks. https://snes.nesdev.org/wiki/Memory_map
     pub fn length(&self, addr: u32) -> u8 {

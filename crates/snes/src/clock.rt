@@ -79,9 +79,7 @@ impl Snes {
             self.clock = self.clock.wrapping_add(whole as u32);
             self.irq_hold = self.irq_hold.saturating_sub(whole);
         } else {
-            for _ in 0..(clocks >> 1) {
-                self.tick(out);
-            }
+            self.pass(clocks, out);
         }
         self.dma_clocks = self.dma_clocks.wrapping_add(clocks as u32);
         let share = apu_share(self.pal);
@@ -95,6 +93,14 @@ impl Snes {
                     out.sample = Some(sample);
                 }
             }
+        }
+    }
+
+    /// Kept out of `advance`, which runs for every cycle, as the drawing in here needs a large stack frame.
+    #[inline(never)]
+    fn pass(&mut self, clocks: u8, out: &mut Output) {
+        for _ in 0..(clocks >> 1) {
+            self.tick(out);
         }
     }
 

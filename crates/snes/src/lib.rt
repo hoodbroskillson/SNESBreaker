@@ -308,6 +308,11 @@ impl Snes {
             // The byte is on the bus at the end of the cycle.
             self.advance(length, out);
             self.write(pins.addr, pins.data, out);
+        } else if bus::plain(pins.addr) {
+            // Nothing that happens in the cycle changes this byte, so the clocks can pass in one go.
+            data = self.read(pins.addr, out);
+            self.inner = data;
+            self.advance(length, out);
         } else {
             // It is taken from the bus a little before the end. Four clocks fit this: writing $4201
             // latches the beam's place a dot later than reading $2137 does.
