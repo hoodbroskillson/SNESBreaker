@@ -4,6 +4,7 @@ The first game to be searched. Bring your own ROM: nothing of the game is in thi
 
     python3 -I tools/smw/play.py BINARY ROM MOVIE       # plays a level by search, in minutes
     python3 -I tools/smw/explore.py BINARY ROM MOVIE    # finds a way where running right is not enough
+    python3 -I tools/smw/aim.py BINARY ROM MOVIE --after MOVIE --way POINTS --until key    # along points given by hand
     python3 -I tools/smw/addresses.py BINARY ROM MOVIE  # checks the addresses below
     snesbreaker run ROM --movie MOVIE --frames 4232 --peek 1F2E --peek 1ECC --png map.png
 
@@ -462,6 +463,51 @@ big Mario, and the next level could no longer be played with the old presses.
 Two things had to change in `play.py` for that. From another moment the followed movie can end in Mario's death, and
 the search has to go on without it. And in the ghost ship a pipe stands against a wall: he lands six pixels too far
 to the right to go down it, and none of the choices was a step that small.
+
+### The short way: Star World
+
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 47837 frames, about 13 minutes, of which the last
+3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
+long way it is a way through, and says nothing about the best time.
+
+| Part | frames |
+|---|---:|
+| Power on to the map after Iggy's castle, as in `first-world.sbm` | 15749 |
+| Donut Plains 1, by its key | 2325 |
+| Donut Secret 1, by its key | 3077 |
+| Donut Secret House, by its boss | 4613 |
+| Star World 1, by its key, with the warp there | 1361 |
+| Star World 2, by its key | 2283 |
+| Star World 3, by its key | 987 |
+| Star World 4, by its key | 2070 |
+| The warp to the front door, and up to the roof | 3503 |
+| The fight, to his last hit | 7969 |
+
+Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
+nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
+from a movie that ends as the level begins:
+
+    python3 -I tools/smw/aim.py BINARY ROM OUT.sbm --after IN.sbm --until key --beside 1.5 \
+        --way "ec,30 fc,50 100,90 120,120 170,168 1d8,168 1dc,1a8 1d0,2a8 1d0,2c8"
+
+What was learned on the way:
+
+- Flights with the cape are not for a beam. In Star World 3 he has to fly up through a gap two blocks wide, and
+  every run-up first leads away from it. Changing a short list of presses at random found it (`--fly`). The first
+  flight took some 300 frames. A rough guess of an earlier take-off, changed further, took 186.
+- He swims faster with something in his hands, about 2 pixels a frame instead of 1. In Star World 2 a baby Yoshi
+  hatches at the start; carried to the key, it saved 538 frames. The search has to count what it eats, as it
+  grows up after a few fish and he has to let go. In Donut Secret 1 there is a block to grab only late,
+  and fetching it cost what it gained.
+- Pressing Y on a floor of grab blocks picks up the floor. He has to press it in the air.
+- In Star World 4 the block with the key can only be reached under a ceiling. Gliding, he falls one pixel for every
+  2.25 forward, which is too much from there. Taking off with a full run meter, diving, and pulling up under the
+  ceiling is enough.
+- The big ghost of Donut Secret House can be hit at certain moments only, given by its own timers. The second and
+  third hits come within 2 frames of the first moment possible, and the first one 44 frames after it.
+- `play.py` tells small Mario from big Mario. To follow a small Mario's way with a big one, that has to be changed in the
+  way, or the search follows nothing. Along the old way through Bowser's castle Mario with the cape was first 203
+  frames slower than the small one, and after a second search as fast.
 
 ### Doors, vines and switches
 
