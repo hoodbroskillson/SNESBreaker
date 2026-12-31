@@ -65,6 +65,17 @@ impl Snes {
         }
     }
 
+    /// What `fetch` reads at a `plain` address while the bus holds `mdr`.
+    pub fn plain_byte(&self, addr: u32, mdr: u8) -> u8 {
+        if let Some(at) = wram_place(addr) {
+            return self.wram.get(at);
+        }
+        match self.cart.read(addr) {
+            Some(data) => data,
+            None => mdr,
+        }
+    }
+
     pub fn write(&mut self, addr: u32, data: u8, out: &mut Output) {
         self.mdr = data;
         let low = addr & 0xFFFF;
@@ -101,6 +112,7 @@ impl Snes {
                 None => self.mdr,
             }
         } else if at < 0x80 {
+            self.catch_up_sound(out);
             self.apu.to_cpu[(at & 3) as usize]
         } else if at == 0x80 {
             let place = self.next_wram();
@@ -115,6 +127,7 @@ impl Snes {
             self.catch_up(out);
             self.ppu.write(at, data);
         } else if at >= 0x40 && at < 0x80 {
+            self.catch_up_sound(out);
             self.apu.to_apu[(at & 3) as usize] = data;
         } else {
             match at {

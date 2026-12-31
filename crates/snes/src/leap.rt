@@ -1,0 +1,187 @@
+//! Many turns of a waiting loop at once.
+//!
+//! A game that is done with its frame reads one byte of WRAM again and again until the next vertical
+//! blank changes it. A turn of such a loop leaves the CPU exactly as it was, so all that a turn does is let
+//! clocks pass. `Snes::leap` finds this out by running a copy of the CPU. Then it lets the clocks of many
+//! turns pass without the CPU, and has the CPU catch up when something happens that it could see.
+//!
+//! The state afterwards is one that `cycle` alone would have come to, and nothing here depends on it: a
+//! caller that never leaps gets the same, only later. tests/test_leap.py compares the two. `run` never
+//! leaps, so a movie found with leaps is checked without them.
+#![dialect(Rust)]
+
+use crate::bus;
+use crate::{Input, Output, Snes};
+use cpu::{Cpu, Lines};
+
+/// More cycles than a waiting loop has.
+const LONGEST: u8 = 24;
+const MOST_CLOCKS: u8 = 120;
+/// So many turns go by in one leap, at most.
+const MOST_TURNS: u16 = 1000;
+/// Looking at a loop costs about as much as a turn of it.
+const REST: u8 = 8;
+
+/// What the caller keeps between leaps. It only saves time, and is no part of the console's state.
+pub struct Leaper {
+    /// Where the last instruction began.
+    before: u16,
+    /// So many more loops go by unlooked at, since the last one turned out to do something.
+    rest: u8,
+}
+
+impl Leaper {
+    pub fn new() -> Leaper {
+        Leaper { before: 0, rest: 0 }
+    }
+}
+
+/// The CPU and what its reads leave on the two buses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Reading {
+    cpu: Cpu,
+    mdr: u8,
+    inner: u8,
+}
+
+/// One turn of a waiting loop: how long each cycle is, how many there are, and the clocks in all.
+struct Turn {
+    lengths: [u8; 32],
+    cycles: u8,
+    clocks: u8,
+}
+
+impl Snes {
+    /// Call it before `cycle`, unless RESET is pressed. If the CPU is at the start of a waiting loop, turns
+    /// of it pass, up to the end of the picture at most: look at `out.frame`. The sound unit is left behind, as by
+    /// `cycle_ahead`.
+    pub fn leap(&mut self, input: &Input, leaper: &mut Leaper, out: &mut Output) {
+        out.frame = false;
+        if !self.cpu.sync() {
+            return;
+        }
+        let at = self.cpu.pc;
+        let back = leaper.before.wrapping_sub(at);
+        leaper.before = at;
+        // Only a short way back can close a loop.
+        if back == 0 || back > 32 {
+            return;
+        }
+        if leaper.rest > 0 {
+            leaper.rest -= 1;
+            return;
+        }
+        if self.dma_on != 0 || self.dma_wait != 0 || self.multiply_left != 0 || self.divide_left != 0
+            || self.nmi_seen
+        {
+            return;
+        }
+        let lines = Lines { nmi: self.nmi_line(), irq: self.irq_flag, reset: false };
+        match self.waiting_turn(lines) {
+            Some(turn) => {
+                self.pads = input.pads;
+                self.taps = input.taps;
+                self.wait(&turn, lines, out);
+            }
+            None => leaper.rest = REST,
+        }
+    }
+
+    fn nmi_line(&self) -> bool {
+        self.nmi_flag && (self.nmitimen & 0x80) != 0
+    }
+
+    /// One cycle of the CPU, if it only reads memory or is internal: its clocks, or else 0.
+    fn read_ahead(&self, on: &mut Reading, lines: Lines) -> u8 {
+        let pins = on.cpu.pins();
+        if !pins.valid {
+            on.cpu.finish(pins.addr, on.mdr, lines);
+            return 6;
+        }
+        if pins.write || !bus::plain(pins.addr) {
+            return 0;
+        }
+        let data = self.plain_byte(pins.addr, on.mdr);
+        on.mdr = data;
+        on.inner = data;
+        on.cpu.finish(pins.addr, data, lines);
+        self.length(pins.addr)
+    }
+
+    fn reading(&self) -> Reading {
+        Reading { cpu: self.cpu, mdr: self.mdr, inner: self.inner }
+    }
+
+    /// The turn that begins here, if it only reads memory and comes back to the very same state.
+    fn waiting_turn(&self, lines: Lines) -> Option<Turn> {
+        let begin = self.reading();
+        let mut on = begin;
+        let mut turn = Turn { lengths: [0; 32], cycles: 0, clocks: 0 };
+        for i in 0..LONGEST {
+            let length = self.read_ahead(&mut on, lines);
+            turn.lengths[(i & 31) as usize] = length;
+            turn.cycles = i + 1;
+            turn.clocks = turn.clocks.wrapping_add(length);
+            if length == 0 || turn.clocks > MOST_CLOCKS {
+                return None;
+            }
+            if on.cpu.sync() && on.cpu.pc == begin.cpu.pc {
+                return if on == begin { Some(turn) } else { None };
+            }
+        }
+        None
+    }
+
+    fn wait(&mut self, turn: &Turn, lines: Lines, out: &mut Output) {
+        for _ in 0..MOST_TURNS {
+            // The last turn's end may have asked for a pause that is still to come.
+            let paused = self.refresh || self.hdma_setup || self.hdma_line;
+            if !paused && self.uneventful(turn.clocks) {
+                self.advance(turn.clocks, out);
+            } else if !self.eventful_turn(turn, lines, out) {
+                return;
+            }
+        }
+    }
+
+    /// A turn cycle by cycle, but still without the CPU. False if something happened that ends the wait:
+    /// then the CPU has caught up with the clocks that passed.
+    fn eventful_turn(&mut self, turn: &Turn, lines: Lines, out: &mut Output) -> bool {
+        for i in 0..turn.cycles {
+            // As in `cycle`, these come between two cycles of the CPU.
+            if self.refresh {
+                self.refresh = false;
+                self.advance(40, out);
+            }
+            if (self.hdma_setup || self.hdma_line) && self.hdma_on != 0 {
+                self.catch_up_cpu(i, lines);
+                return false;
+            }
+            if self.hdma_setup {
+                self.hdma_setup = false;
+                self.set_up_hdma(out);
+            }
+            self.hdma_line = false;
+            self.advance(turn.lengths[(i & 31) as usize], out);
+            let nmi = self.nmi_seen || self.nmi_line();
+            self.nmi_seen = false;
+            if nmi != lines.nmi || self.irq_flag != lines.irq || out.frame {
+                self.catch_up_cpu(i, lines);
+                self.catch_up_cpu(1, Lines { nmi, irq: self.irq_flag, reset: false });
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Runs this many cycles of the CPU whose clocks have already passed.
+    fn catch_up_cpu(&mut self, cycles: u8, lines: Lines) {
+        let mut on = self.reading();
+        for _ in 0..cycles {
+            self.read_ahead(&mut on, lines);
+        }
+        self.cpu = on.cpu;
+        self.mdr = on.mdr;
+        self.inner = on.inner;
+    }
+}

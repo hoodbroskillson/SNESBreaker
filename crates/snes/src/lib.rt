@@ -15,6 +15,7 @@
 mod bus;
 mod clock;
 mod dma;
+pub mod leap;
 mod registers;
 pub mod state;
 
@@ -264,11 +265,19 @@ impl Snes {
 
     /// One step. See the top of this file.
     pub fn cycle(&mut self, input: &Input, out: &mut Output) {
+        self.cycle_ahead(input, out);
+        self.catch_up_sound(out);
+    }
+
+    /// `cycle`, but the sound unit may be left behind. After any number of these `catch_up_sound` leads to the
+    /// state that `cycle` leads to, and before that the state is not one to save. Only the last sample is seen.
+    pub fn cycle_ahead(&mut self, input: &Input, out: &mut Output) {
         out.sample = None;
         out.frame = false;
         self.pads = input.pads;
         self.taps = input.taps;
         if input.reset {
+            self.catch_up_sound(out);
             // It cuts the CPU's cycle short, so that what follows does not depend on it.
             self.cpu.clock(self.mdr, Lines { nmi: false, irq: false, reset: true });
             self.reset();
@@ -324,7 +333,7 @@ impl Snes {
         }
         let nmi = self.nmi_seen || (self.nmi_flag && (self.nmitimen & 0x80) != 0);
         self.nmi_seen = false;
-        self.cpu.clock(data, Lines { nmi, irq: self.irq_flag, reset: false });
+        self.cpu.finish(pins.addr, data, Lines { nmi, irq: self.irq_flag, reset: false });
         if self.dma_wait > 0 {
             self.dma_wait -= 1;
         }

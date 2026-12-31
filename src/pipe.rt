@@ -6,6 +6,7 @@
 
 use crate::run::{self, Options};
 use crate::{movie, number, png, say};
+use snes::leap::Leaper;
 use snes::{Input, Output, Snes};
 use std::io::{self, BufRead, Write};
 
@@ -23,6 +24,7 @@ struct Saved {
 
 struct Session {
     snes: Snes,
+    leaper: Leaper,
     out: Output,
     /// The inputs since power on. They mean nothing after a state from a file, which does not say
     /// how it was reached: then `known` is false and no movie can be written.
@@ -93,13 +95,20 @@ impl Session {
     fn frame(&mut self, input: Input) {
         let mut held = input;
         loop {
-            self.snes.cycle(&held, &mut self.out);
+            if !held.reset {
+                self.snes.leap(&held, &mut self.leaper, &mut self.out);
+                if self.out.frame {
+                    break;
+                }
+            }
+            self.snes.cycle_ahead(&held, &mut self.out);
             // RESET is pressed for one step, as in `run`.
             held.reset = false;
             if self.out.frame {
                 break;
             }
         }
+        self.snes.catch_up_sound(&mut self.out);
         self.line.push(input);
         self.drawn = self.out.video.on;
     }
@@ -335,6 +344,7 @@ pub fn pipe(options: &Options) -> bool {
     };
     let mut session = Session {
         snes,
+        leaper: Leaper::new(),
         out: Output::new(true),
         line: Vec::new(),
         known: options.load.is_empty(),

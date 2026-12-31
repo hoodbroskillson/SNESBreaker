@@ -50,6 +50,7 @@ NOT_STATE = {
     "Bytes", "Reader",  # crates/codec: memories save themselves whole
     "PowerOn", "Input", "Output", "Moment", "Header", "Pins", "Lines", "Sample", "Setup", "Video", "Front", "Dot", "Sprite",
     "Run",  # a cache inside Video, which holds the picture and is output
+    "Leaper", "Reading", "Turn",  # crates/snes/src/leap.rt: whether to try a leap, and what it reads on the way
     "Sizes",  # worked out from the registers while a line is drawn
 }
 

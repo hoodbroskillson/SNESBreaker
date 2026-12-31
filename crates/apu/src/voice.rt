@@ -115,11 +115,16 @@ impl Voice {
         if self.delay > 0 {
             self.starting();
         }
-        let wave = match setup.noise {
-            Some(noise) => noise.wrapping_mul(2) as i32,
-            None => self.interpolate(),
+        // A silent voice has no use for its wave.
+        self.output = if self.envelope == 0 {
+            0
+        } else {
+            let wave = match setup.noise {
+                Some(noise) => noise.wrapping_mul(2) as i32,
+                None => self.interpolate(),
+            };
+            ((wave.wrapping_mul(self.envelope as i32) >> 11) & !1) as i16
         };
-        self.output = ((wave.wrapping_mul(self.envelope as i32) >> 11) & !1) as i16;
         if setup.silence || (header & 3) == 1 {
             self.stage = RELEASE;
             self.envelope = 0;

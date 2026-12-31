@@ -82,16 +82,22 @@ impl Snes {
             self.pass(clocks, out);
         }
         self.dma_clocks = self.dma_clocks.wrapping_add(clocks as u32);
-        let share = apu_share(self.pal);
         let per_clock = (self.apu_hz as u64).wrapping_mul(if self.pal { 1 } else { 44 });
         self.apu_due = self.apu_due.wrapping_add(per_clock.wrapping_mul(clocks as u64));
-        // At most 40 clocks pass at once, which is less than three of the sound unit's cycles.
-        for _ in 0..3 {
-            if self.apu_due >= share {
-                self.apu_due = self.apu_due.wrapping_sub(share);
-                if let Some(sample) = self.apu.cycle() {
-                    out.sample = Some(sample);
-                }
+    }
+
+    /// Has the sound unit catch up with the clocks that have passed. It and the rest of the console meet only
+    /// at the four ports, so it is enough to do this before one is used, and at the end.
+    pub fn catch_up_sound(&mut self, out: &mut Output) {
+        let share = apu_share(self.pal);
+        if self.apu_due < share || share == 0 {
+            return;
+        }
+        let cycles = self.apu_due / share;
+        self.apu_due = self.apu_due % share;
+        for _ in 0..cycles {
+            if let Some(sample) = self.apu.cycle() {
+                out.sample = Some(sample);
             }
         }
     }
@@ -105,7 +111,7 @@ impl Snes {
     }
 
     /// True if `tick` would only count in each of these clocks. It may say false needlessly.
-    fn uneventful(&self, clocks: u8) -> bool {
+    pub(crate) fn uneventful(&self, clocks: u8) -> bool {
         let to = self.h.wrapping_add(clocks as u16);
         let between = (self.h >= HDMA_SETUP_AT && to < REFRESH_FROM)
             || (self.h >= REFRESH_TO && to < HDMA_AT)

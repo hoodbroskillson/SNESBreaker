@@ -209,7 +209,8 @@ fn operand_byte(cpu: &mut Cpu, micro: u8, data: u8) {
 fn advance(cpu: &mut Cpu) {
     // No program has more than two steps in a row that can be skipped.
     cpu.step = (cpu.step & 7) + 1;
-    for _ in 0..2 {
+    if skipped(cpu) {
+        cpu.step = (cpu.step & 7) + 1;
         if skipped(cpu) {
             cpu.step = (cpu.step & 7) + 1;
         }

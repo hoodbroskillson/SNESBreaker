@@ -53,4 +53,8 @@ play, so `load` takes it back. After `load-file` it counts from that state, and 
 because nothing says how that state was reached.
 
 A state is about 266 KB; `save` and `load` take well under a millisecond. `step` without pictures
-ran 330 frames a second on a machine with nothing else to do, and with pictures about half that.
+ran 650 frames a second of Super Mario World on a machine with nothing else to do.
+
+`step` and `play` leap over turns of a loop in which a game only waits, for the next picture say, and
+let the sound unit catch up afterwards (`crates/snes/src/leap.rt`). That changes no state: `trace`,
+like `snesbreaker run`, plays every cycle, and `tests/test_leap.py` compares the two.

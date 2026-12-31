@@ -206,8 +206,23 @@ impl Cpu {
             × (self.new.due ≡ false) × (self.new.nmi_pending ≡ false)
         }
     {
+        let addr = self.pins().addr;
+        self.finish(addr, data, lines);
+    }
+
+    /// `clock` for a caller that has the cycle's address, `pins().addr`, at hand.
+    pub fn finish(&mut self, addr: u32, data: u8, lines: Lines)
+        requires bus { addr < 2 ^ 24 }
+        ensures lines { (self.new.nmi_prev ≡ lines.nmi) × (self.new.irq_line ≡ lines.irq) }
+        ensures reset {
+            lines.reset ≡ true →
+            (self.new.phase ≡ types.Exec) × (self.new.hw ≡ types.Reset) × (self.new.step ≡ 0)
+            × (self.new.e ≡ true) × (self.new.pbr ≡ 0) × (self.new.dbr ≡ 0) × (self.new.d ≡ 0)
+            × (self.new.due ≡ false) × (self.new.nmi_pending ≡ false)
+        }
+    {
         let due = self.due;
-        self.held = self.pins().addr;
+        self.held = addr;
         match self.phase {
             Phase::Fetch => self.decode(data),
             Phase::Exec => sequence::step(self, data),
