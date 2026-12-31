@@ -466,22 +466,22 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 47837 frames, about 13 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 46803 frames, about 13 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
 | Part | frames |
 |---|---:|
-| Power on to the map after Iggy's castle, as in `first-world.sbm` | 15749 |
-| Donut Plains 1, by its key | 2325 |
-| Donut Secret 1, by its key | 3077 |
-| Donut Secret House, by its boss | 4613 |
-| Star World 1, by its key, with the warp there | 1361 |
-| Star World 2, by its key | 2283 |
-| Star World 3, by its key | 987 |
-| Star World 4, by its key | 2070 |
-| The warp to the front door, and up to the roof | 3503 |
-| The fight, to his last hit | 7969 |
+| Power on to the map after Iggy's castle | 14808 |
+| Donut Plains 1, by its key | 2326 |
+| Donut Secret 1, by its key | 3076 |
+| Donut Secret House, by its boss | 4609 |
+| Star World 1, by its key, with the warp there | 1371 |
+| Star World 2, by its key | 2289 |
+| Star World 3, by its key | 1012 |
+| Star World 4, by its key | 2074 |
+| The warp to the front door, and up to the roof | 3513 |
+| The fight, to his last hit | 7825 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
@@ -492,6 +492,9 @@ from a movie that ends as the level begins:
 
 What was learned on the way:
 
+- The first world is 941 frames shorter than in `first-world.sbm`, which had been searched before the search counted the
+  sprint. Yoshi's Island 4 alone went from 1649 to 1320 frames inside the level, and some 300 came from shorter waits
+  on the map. The second room of Iggy's castle scrolls by itself, half a pixel a frame, so there is little to win in it.
 - Flights with the cape are not for a beam. In Star World 3 he has to fly up through a gap two blocks wide, and
   every run-up first leads away from it. Changing a short list of presses at random found it (`--fly`). The first
   flight took some 300 frames. A rough guess of an earlier take-off, changed further, took 186.
