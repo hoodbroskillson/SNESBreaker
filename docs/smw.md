@@ -396,7 +396,7 @@ tried. That looks like his own clock, but it is not shown to be one.
 
 The way inside goes from the hall through one of its doors, from the second hall through another, and across one
 last long room to the roof. There `explore.py` gets nowhere, as there is nowhere to go, so the fight has a tool of its
-own, which takes about 15 minutes:
+own, which takes about 40 minutes with four processors:
 
     python3 -I tools/smw/bowser.py BINARY ROM MOVIE --after ROOF.sbm
 
@@ -410,10 +410,17 @@ What it reads, as seen in the fight, by the place of Bowser's sprite, of kind A0
 
 The Mechakoopas are of kind A2, with 9 at 14C8 when they lie on their backs, 0B when Mario carries them; the steel
 ball is A1, the flames are 33, and the mushroom thrown before the next round is 74. A hit needs Mario to jump on a Mechakoopa,
-pick it up, and let go of Y with up held under Bowser. The search is told only which of these situations is worth
-more, and presses buttons at random.
+pick it up, and let go of Y with up held under Bowser. 14B5 runs down for some 70 frames after a hit, and only at its
+end the hit is counted.
 
-Two mistakes in how it chose are worth knowing. When only states without a Mechakoopa got credit for being later, it
+Now the search is a beam, sorted by what the best Mechakoopa is doing: it walks, lies on its back, is carried, or
+flies up. Each of these has as many seats, and within one it counts how far Mario is from the Mechakoopa, or it from
+Bowser. Before, it was told only which of these is worth more, went back to one of the situations it had seen, and
+pressed buttons at random. In the short way below the three rounds took 1940, 3501 and 2384 frames then, after several
+tries at each, and 1711, 3330 and 2263 with the beam, some of whose tries went over the two hits of a round again.
+Most of a round is waiting for the Mechakoopas, 1400 to 3000 frames, in which nothing can be won.
+
+The first search made three mistakes worth knowing. When only states without a Mechakoopa got credit for being later, it
 turned away from every state that had one. And with one state for each 120 frames it did not live through the
 flames, as whoever stood in the wrong place first held the only seat; with 24 frames it took seconds.
 
@@ -466,7 +473,7 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 46803 frames, about 13 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 46282 frames, about 13 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
@@ -481,7 +488,7 @@ long way it is a way through, and says nothing about the best time.
 | Star World 3, by its key | 1012 |
 | Star World 4, by its key | 2074 |
 | The warp to the front door, and up to the roof | 3513 |
-| The fight, to his last hit | 7825 |
+| The fight, to his last hit | 7304 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
