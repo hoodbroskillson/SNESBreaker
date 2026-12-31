@@ -418,6 +418,7 @@ flies up. Each of these has as many seats, and within one it counts how far Mari
 Bowser. Before, it was told only which of these is worth more, went back to one of the situations it had seen, and
 pressed buttons at random. In the short way below the three rounds took 1940, 3501 and 2384 frames then, after several
 tries at each, and 1711, 3330 and 2263 with the beam, some of whose tries went over the two hits of a round again.
+From another moment on the roof they took 1662, 3385 and 2270.
 Most of a round is waiting for the Mechakoopas, 1400 to 3000 frames, in which nothing can be won.
 
 The first search made three mistakes worth knowing. When only states without a Mechakoopa got credit for being later, it
@@ -473,7 +474,7 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 46282 frames, about 13 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 45813 frames, about 13 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
@@ -482,13 +483,13 @@ long way it is a way through, and says nothing about the best time.
 | Power on to the map after Iggy's castle | 14808 |
 | Donut Plains 1, by its key | 2326 |
 | Donut Secret 1, by its key | 3076 |
-| Donut Secret House, by its boss | 4609 |
-| Star World 1, by its key, with the warp there | 1371 |
-| Star World 2, by its key | 2289 |
-| Star World 3, by its key | 1012 |
-| Star World 4, by its key | 2074 |
-| The warp to the front door, and up to the roof | 3513 |
-| The fight, to his last hit | 7304 |
+| Donut Secret House, by its boss | 4230 |
+| Star World 1, by its key, with the warp there | 1302 |
+| Star World 2, by its key | 2284 |
+| Star World 3, by its key | 987 |
+| Star World 4, by its key | 2072 |
+| The warp to the front door, and up to the roof | 3511 |
+| The fight, to his last hit | 7317 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
@@ -514,7 +515,11 @@ What was learned on the way:
   2.25 forward, which is too much from there. Taking off with a full run meter, diving, and pulling up under the
   ceiling is enough.
 - The big ghost of Donut Secret House can be hit at certain moments only, given by its own timers. The second and
-  third hits come within 2 frames of the first moment possible, and the first one 44 frames after it.
+  third hits come within 2 frames of the first moment possible, 448 frames apart.
+- At the door of a ghost house or castle Mario walks in by himself first. A or B pressed as soon as the picture is there
+  ends that scene. The searches followed a way in which nobody had pressed it, and as they only look at the rooms
+  after it, none of them noticed. In Donut Secret House it saved 398 frames. Following a way from another moment, the search
+  also found one that is 41 frames shorter through its next two rooms.
 - `play.py` tells small Mario from big Mario. To follow a small Mario's way with a big one, that has to be changed in the
   way, or the search follows nothing. Along the old way through Bowser's castle Mario with the cape was first 203
   frames slower than the small one, and after a second search as fast.
