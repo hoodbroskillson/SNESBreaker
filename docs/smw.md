@@ -418,7 +418,7 @@ flies up. Each of these has as many seats, and within one it counts how far Mari
 Bowser. Before, it was told only which of these is worth more, went back to one of the situations it had seen, and
 pressed buttons at random. In the short way below the three rounds took 1940, 3501 and 2384 frames then, after several
 tries at each, and 1711, 3330 and 2263 with the beam, some of whose tries went over the two hits of a round again.
-With `tools/smw/throws.py`, described with the glitched run, they take 1648, 3257 and 2246.
+With `tools/smw/throws.py`, described with the glitched run, they take 1656, 3235 and 2242.
 From another moment on the roof they took 1662, 3385 and 2270.
 Most of a round is waiting for the Mechakoopas, 1400 to 3000 frames, in which nothing can be won.
 
@@ -475,22 +475,22 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 44518 frames, about 12.3 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 44484 frames, about 12.3 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
 | Part | frames |
 |---|---:|
-| Power on to the map after Iggy's castle | 14519 |
-| Donut Plains 1, by its key | 2258 |
-| Donut Secret 1, by its key | 2870 |
+| Power on to the map after Iggy's castle | 14504 |
+| Donut Plains 1, by its key | 2259 |
+| Donut Secret 1, by its key | 2869 |
 | Donut Secret House, by its boss | 3821 |
-| Star World 1, by its key, with the warp there | 1302 |
-| Star World 2, by its key | 2286 |
+| Star World 1, by its key, with the warp there | 1301 |
+| Star World 2, by its key | 2287 |
 | Star World 3, by its key | 987 |
 | Star World 4, by its key | 2010 |
-| The warp to the front door, and up to the roof | 3414 |
-| The fight, to his last hit | 7151 |
+| The warp to the front door, and up to the roof | 3413 |
+| The fight, to his last hit | 7133 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
@@ -505,6 +505,13 @@ how far right he is, his speed and the run meter. Together with a few jumps, thr
 1129 frames off the way to Bowser's roof. The fight depends on the frame it begins in, so it had to be searched again.
 
     python3 -I tools/smw/dash.py BINARY ROM OUT.sbm --after IN.sbm --to 380 --power 1
+
+The title screens were first passed by pressing B on every eighth frame. Pressed as soon as it counts, the first map is
+there 17 frames sooner. To start 15 frames sooner keeps the low four bits of the game's frame counter (7E0013) as they
+were in the first level, and then the old presses still fit. They have to be given screen by screen (by 7E0100), as a
+loading screen can take a frame more or less. Both movies played so up to the roof, 16 frames sooner, but for one
+room in Bowser's castle in which a frame of slowdown was missing: there one press had to be left out. In the fight the game's
+random numbers (7E148B) came out differently from the sixth frame on, so it had to be searched again.
 
 What was learned on the way:
 
@@ -537,7 +544,7 @@ What was learned on the way:
 
 ### The short way with glitches
 
-`tools/smw/star-road-glitched.sbm` takes the same route in 43577 frames, about 12.1 minutes, again with 3900 of them
+`tools/smw/star-road-glitched.sbm` takes the same route in 43569 frames, about 12.1 minutes, again with 3900 of them
 waiting after Bowser's last hit. It also ends with 7E0100 at 1B, 11 exits and 7E13C6 at 8. It is a movie of its own because
 runs with and without such glitches are compared with different records. The glitch is known from the fastest
 published runs of this route. What exactly has to happen was worked out from the game's code and from trials, and the presses were searched.
@@ -559,20 +566,20 @@ Iggy's castle is beaten in its first room, by touching a goal sphere that Mario 
 
 | Part | frames |
 |---|---:|
-| Power on, and Yoshi's Island 2 riding Yoshi, to the start of Yoshi's Island 1 | 4652 |
+| Power on, and Yoshi's Island 2 riding Yoshi, to the start of Yoshi's Island 1 | 4638 |
 | Yoshi's Island 1, with the sphere, to the start of Yoshi's Island 3 | 2779 |
-| Yoshi's Island 3 | 2448 |
-| Yoshi's Island 4 | 2299 |
+| Yoshi's Island 3 | 2449 |
+| Yoshi's Island 4 | 2300 |
 | Iggy's castle, with the sphere | 1214 |
 | Donut Plains 1, by its key | 2484 |
 | Donut Secret 1, by its key | 2870 |
 | Donut Secret House, by its boss | 3821 |
-| Star World 1, by its key, with the warp there | 1302 |
-| Star World 2, by its key | 2283 |
+| Star World 1, by its key, with the warp there | 1301 |
+| Star World 2, by its key | 2284 |
 | Star World 3, by its key | 987 |
-| Star World 4, by its key | 2010 |
+| Star World 4, by its key | 2006 |
 | The warp to the front door, and up to the roof | 3409 |
-| The fight, to his last hit | 7119 |
+| The fight, to his last hit | 7127 |
 
 The sphere costs some 3150 frames and saves some 4000. The levels after the castle are those of the other movie,
 with the same presses given for the new times. Only the fight had to be searched again.
@@ -581,7 +588,7 @@ Most of the fight runs on fixed timers. What can be won lies between the Mechako
 round, and in making the second hit as early as it counts, 77 frames after the first. The beam in `tools/smw/bowser.py`
 took 186, 218 and 167 frames up to the first hits, and in the first round Mario got hurt, which stops the game for 48
 frames. `tools/smw/throws.py` varies a short list of moves instead: where to wait, when to jump, how far to carry, when to
-throw. It takes 105, 117 and 157 frames, and the rounds now last 1639, 3228 and 2252 frames instead of 1720, 3328 and
+throw. It takes 113, 123 and 153 frames, and the rounds now last 1647, 3234 and 2246 frames instead of 1720, 3328 and
 2261. This is the best found, not a bound. Earlier first hits are of no use if the second Mechakoopa is then too far away.
 
 Another glitch was tried and left out. A shell thrown straight up copies a turn block one place to the left, if it rises
