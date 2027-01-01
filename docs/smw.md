@@ -418,7 +418,7 @@ flies up. Each of these has as many seats, and within one it counts how far Mari
 Bowser. Before, it was told only which of these is worth more, went back to one of the situations it had seen, and
 pressed buttons at random. In the short way below the three rounds took 1940, 3501 and 2384 frames then, after several
 tries at each, and 1711, 3330 and 2263 with the beam, some of whose tries went over the two hits of a round again.
-With `tools/smw/throws.py`, described with the glitched run, they take 1656, 3235 and 2242.
+With `tools/smw/throws.py`, described with the glitched run, they take 1640, 3226 and 2240.
 From another moment on the roof they took 1662, 3385 and 2270.
 Most of a round is waiting for the Mechakoopas, 1400 to 3000 frames, in which nothing can be won.
 
@@ -475,24 +475,24 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 44484 frames, about 12.3 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 43787 frames, about 12.1 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
 | Part | frames |
 |---|---:|
-| Power on to the map after Iggy's castle | 14504 |
-| Donut Plains 1, by its key | 2259 |
-| Donut Secret 1, by its key | 2869 |
-| Donut Secret House, by its boss | 3821 |
-| Star World 1, by its key, with the warp there | 1301 |
-| Star World 2, by its key | 2287 |
-| Star World 3, by its key | 987 |
-| Star World 4, by its key | 2010 |
-| The warp to the front door, and up to the roof | 3413 |
-| The fight, to his last hit | 7133 |
+| Power on to the map after Iggy's castle | 14167 |
+| Donut Plains 1, by its key | 2367 |
+| Donut Secret 1, by its key | 2770 |
+| Donut Secret House, by its boss | 3864 |
+| Star World 1, by its key, with the warp there | 1256 |
+| Star World 2, by its key | 2312 |
+| Star World 3, by its key | 971 |
+| Star World 4, by its key | 1907 |
+| The warp to the front door, and up to the roof | 3167 |
+| The fight, to his last hit | 7106 |
 
-Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
+Each level counts from the first frame of one map to that of the next. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
 from a movie that ends as the level begins:
 
@@ -527,7 +527,7 @@ What was learned on the way:
 - He swims faster with something in his hands, about 2 pixels a frame instead of 1. In Star World 2 a baby Yoshi
   hatches at the start; carried to the key, it saved 538 frames. The search has to count what it eats, as it
   grows up after a few fish and he has to let go. In Donut Secret 1 there is a block to grab only late,
-  and fetching it cost what it gained.
+  and fetching it cost what it gained, but a shell from the dry room serves as well, see below.
 - Pressing Y on a floor of grab blocks picks up the floor. He has to press it in the air.
 - In Star World 4 the block with the key can only be reached under a ceiling. Gliding, he falls one pixel for every
   2.25 forward, which is too much from there. Taking off with a full run meter, diving, and pulling up under the
@@ -541,6 +541,30 @@ What was learned on the way:
 - `play.py` tells small Mario from big Mario. To follow a small Mario's way with a big one, that has to be changed in the
   way, or the search follows nothing. Along the old way through Bowser's castle Mario with the cape was first 203
   frames slower than the small one, and after a second search as fast.
+
+### Measured against good players
+
+The [speedrunning wiki](https://smwspeedruns.com/11_Exit) gives for each level what the game's clock should show at the
+end. One unit of that clock is about 41 frames. Set beside what it shows in the movie, this told where to look: 17 units were
+missing in front of Bowser, 6 in Donut Secret 1, 5 in Iggy's castle, 3 in Star World 4, 2 in Yoshi's Island 4,
+and one or none elsewhere. Searching again and again around the old way had found none of it. Going after the
+first three took 697 frames off:
+
+- **Other doors.** In both halls of Bowser's castle Mario had run past nearer doors. The second door, over a net above
+  spikes, brings him to the next hall 325 frames sooner than the third, and the seventh to the last room some 115 sooner than
+  the eighth. Behind the first door the picture scrolls by itself, half a pixel a frame. Behind the fifth, spiked
+  pillars come down by a timer before he can be through. Waiting for them between two of them cost him
+  the cape, and was then about as fast as the seventh.
+- **The shell kept in hand.** In the last room of Donut Secret 1 Mario swims twice as fast with the shell he brings along.
+  He used to lose it where he has to go up a wall. Searched with a score that counts the time left at the speed
+  he has with the shell and without, he keeps it. Thrown, it also hits the block with the key from the side, where he used to
+  swim around and below. The key goes into the keyhole 109 frames sooner.
+- **Iggy to the left.** All hits had pushed him to the right, where he fell some 210 frames after Mario came in. To the left
+  he falls after 109, and the win comes 96 frames sooner. Eleven tries with other random numbers ranged from 109 to 132.
+
+The levels in between were not searched again. They play from another moment if the game's frame counter (7E0013)
+differs by a multiple of 8 from before, and mostly not otherwise. After Iggy this was so by luck, and after Donut Secret 1
+he waits 5 frames on the map for it.
 
 ### The short way with glitches
 
