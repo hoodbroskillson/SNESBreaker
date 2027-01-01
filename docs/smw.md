@@ -474,22 +474,22 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 45813 frames, about 13 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 44607 frames, about 12.4 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
 | Part | frames |
 |---|---:|
-| Power on to the map after Iggy's castle | 14808 |
-| Donut Plains 1, by its key | 2326 |
-| Donut Secret 1, by its key | 3076 |
-| Donut Secret House, by its boss | 4230 |
+| Power on to the map after Iggy's castle | 14519 |
+| Donut Plains 1, by its key | 2258 |
+| Donut Secret 1, by its key | 2870 |
+| Donut Secret House, by its boss | 3821 |
 | Star World 1, by its key, with the warp there | 1302 |
-| Star World 2, by its key | 2284 |
+| Star World 2, by its key | 2286 |
 | Star World 3, by its key | 987 |
-| Star World 4, by its key | 2072 |
-| The warp to the front door, and up to the roof | 3511 |
-| The fight, to his last hit | 7317 |
+| Star World 4, by its key | 2010 |
+| The warp to the front door, and up to the roof | 3414 |
+| The fight, to his last hit | 7240 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
@@ -498,8 +498,18 @@ from a movie that ends as the level begins:
     python3 -I tools/smw/aim.py BINARY ROM OUT.sbm --after IN.sbm --until key --beside 1.5 \
         --way "ec,30 fc,50 100,90 120,120 170,168 1d8,168 1dc,1a8 1d0,2a8 1d0,2c8"
 
+Later, parts of seven levels were searched a second time without following the way found first, one stretch after
+another. `tools/smw/dash.py` is that search, tidied up. It keeps only the best of the states that are alike, and counts
+how far right he is, his speed and the run meter. Together with a few jumps, throws and dives tried at random this took
+1129 frames off the way to Bowser's roof. The fight depends on the frame it begins in, so it had to be searched again.
+
+    python3 -I tools/smw/dash.py BINARY ROM OUT.sbm --after IN.sbm --to 380 --power 1
+
 What was learned on the way:
 
+- A search that follows an older way stays close to it, and finds the same way a little faster. The one that follows
+  nothing needed 330 frames for the start of Yoshi's Island 3 where the old way took 419. It sticks where he has to go
+  up or back first, and there it has to be led by hand.
 - The first world is 941 frames shorter than in `first-world.sbm`, which had been searched before the search counted the
   sprint. Yoshi's Island 4 alone went from 1649 to 1320 frames inside the level, and some 300 came from shorter waits
   on the map. The second room of Iggy's castle scrolls by itself, half a pixel a frame, so there is little to win in it.
