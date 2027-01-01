@@ -534,6 +534,53 @@ What was learned on the way:
   way, or the search follows nothing. Along the old way through Bowser's castle Mario with the cape was first 203
   frames slower than the small one, and after a second search as fast.
 
+### The short way with glitches
+
+`tools/smw/star-road-glitched.sbm` takes the same route in 43767 frames, about 12.1 minutes, again with 3900 of them
+waiting after Bowser's last hit. It also ends with 7E0100 at 1B, 11 exits and 7E13C6 at 8. It is a movie of its own because
+runs with and without such glitches are compared with different records. The glitch is known from the fastest
+published runs of this route. What exactly has to happen was worked out here from the ROM, and the presses were searched.
+
+Iggy's castle is beaten in its first room, by touching a goal sphere that Mario brought along in his item box:
+
+- **The sphere.** When Yoshi has swallowed an enemy that counts as food with a power in it, the game looks up what Mario gets
+  by the enemy's kind and Mario's power, in tables meant for mushrooms and flowers only. For a Clappin' Chuck and a
+  Mario with fire it reads D7, and the box later drops kind 4A, the sphere. `tools/smw/swallow.py ROM` lists the others.
+- **Swallowing a Chuck.** Yoshi's tongue doesn't take him. But if Mario collects a coin that the
+  tongue has just caught, in the same frame, the tongue goes on holding an empty place in the list of enemies for some 9
+  frames. In Yoshi's Island 1 the Chuck appears at the right edge just then, in that very place. The coin has to be an
+  enemy first: a piranha plant, burnt by the fire Yoshi spits after eating a red shell.
+- **Leaving with it.** The goal of Yoshi's Island 1 is followed by a long walk to the switch palace. Dying is quicker, and the
+  box keeps what it has. There is no pit near, so he gets crushed: falling past the edge of a pipe at speed
+  49, with a step of 4 pixels in the right frame, he lands inside it, and ducks.
+- **Using it.** The sphere appears where the picture is, not where Mario is. After touching it he walks on to the right by
+  himself, and would walk into the lava. It has to be dropped where he touches it behind the first pit.
+
+| Part | frames |
+|---|---:|
+| Power on, and Yoshi's Island 2 riding Yoshi, to the start of Yoshi's Island 1 | 4652 |
+| Yoshi's Island 1, with the sphere, to the start of Yoshi's Island 3 | 2779 |
+| Yoshi's Island 3 | 2448 |
+| Yoshi's Island 4 | 2299 |
+| Iggy's castle, with the sphere | 1214 |
+| Donut Plains 1, by its key | 2484 |
+| Donut Secret 1, by its key | 2870 |
+| Donut Secret House, by its boss | 3821 |
+| Star World 1, by its key, with the warp there | 1302 |
+| Star World 2, by its key | 2283 |
+| Star World 3, by its key | 987 |
+| Star World 4, by its key | 2010 |
+| The warp to the front door, and up to the roof | 3409 |
+| The fight, to his last hit | 7309 |
+
+The sphere costs some 3150 frames and saves some 4000. The levels after the castle are those of the other movie,
+with the same presses given for the new times. Only the fight had to be searched again.
+
+Another glitch was tried and left out. A shell thrown straight up copies a turn block one place to the left, if it rises
+5 to 8 pixels left of the block's edge, with no sideways speed, in an even frame. The game pushes it out of the wall
+first and then asks where it is. Enough copies in Yoshi's Island 3 would lead to a pair of wings that ends the level. But
+a copy turns for 255 frames, and until then it can't be copied itself.
+
 ### Doors, vines and switches
 
 Donut Ghost House is a maze: doors lead back into rooms seen before, one door is there only while a P switch

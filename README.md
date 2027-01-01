@@ -49,6 +49,7 @@ for this project speaks the same protocol with slightly different timing.
 What an answer of `search` means, and what it does not, is in [docs/search.md](docs/search.md). The
 first game being worked on is Super Mario World: [docs/smw.md](docs/smw.md). A movie found by
 search, `tools/smw/star-road.sbm`, plays it from power on through Star World and Bowser to the credits, in 44607 frames.
+`tools/smw/star-road-glitched.sbm` takes the same route with glitches, in 43767.
 Another, `tools/smw/whole-game.sbm`, goes through all seven worlds in 178772. These are ways through, not claims about
 the best time.
 
