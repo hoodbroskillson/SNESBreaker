@@ -536,7 +536,7 @@ What was learned on the way:
 
 ### The short way with glitches
 
-`tools/smw/star-road-glitched.sbm` takes the same route in 43767 frames, about 12.1 minutes, again with 3900 of them
+`tools/smw/star-road-glitched.sbm` takes the same route in 43577 frames, about 12.1 minutes, again with 3900 of them
 waiting after Bowser's last hit. It also ends with 7E0100 at 1B, 11 exits and 7E13C6 at 8. It is a movie of its own because
 runs with and without such glitches are compared with different records. The glitch is known from the fastest
 published runs of this route. What exactly has to happen was worked out from the game's code and from trials, and the presses were searched.
@@ -571,15 +571,24 @@ Iggy's castle is beaten in its first room, by touching a goal sphere that Mario 
 | Star World 3, by its key | 987 |
 | Star World 4, by its key | 2010 |
 | The warp to the front door, and up to the roof | 3409 |
-| The fight, to his last hit | 7309 |
+| The fight, to his last hit | 7119 |
 
 The sphere costs some 3150 frames and saves some 4000. The levels after the castle are those of the other movie,
 with the same presses given for the new times. Only the fight had to be searched again.
 
+Most of the fight runs on fixed timers. What can be won lies between the Mechakoopas' arrival and the first hit of each
+round, and in making the second hit as early as it counts, 77 frames after the first. The beam in `tools/smw/bowser.py`
+took 186, 218 and 167 frames up to the first hits, and in the first round Mario got hurt, which stops the game for 48
+frames. `tools/smw/throws.py` varies a short list of moves instead: where to wait, when to jump, how far to carry, when to
+throw. It takes 105, 117 and 157 frames, and the rounds now last 1639, 3228 and 2252 frames instead of 1720, 3328 and
+2261. This is the best found, not a bound.
+
 Another glitch was tried and left out. A shell thrown straight up copies a turn block one place to the left, if it rises
 5 to 8 pixels left of the block's edge, with no sideways speed, in an even frame. The game pushes it out of the wall
 first and then asks where it is. Enough copies in Yoshi's Island 3 would lead to a pair of wings that ends the level. But
-a copy turns for 255 frames, and until then it can't be copied itself.
+a copy turns for 255 frames, and until then it can't be copied itself. Hitting four other blocks ends the turning early, as
+the game keeps track of four at a time. For the first tiles that was searched: making a copy solid took 51 frames and
+copying it again 71. Ten tiles at that rate would bring the wings some 300 frames too late to gain anything.
 
 ### Doors, vines and switches
 
