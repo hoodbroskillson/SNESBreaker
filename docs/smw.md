@@ -418,6 +418,7 @@ flies up. Each of these has as many seats, and within one it counts how far Mari
 Bowser. Before, it was told only which of these is worth more, went back to one of the situations it had seen, and
 pressed buttons at random. In the short way below the three rounds took 1940, 3501 and 2384 frames then, after several
 tries at each, and 1711, 3330 and 2263 with the beam, some of whose tries went over the two hits of a round again.
+With `tools/smw/throws.py`, described with the glitched run, they take 1648, 3257 and 2246.
 From another moment on the roof they took 1662, 3385 and 2270.
 Most of a round is waiting for the Mechakoopas, 1400 to 3000 frames, in which nothing can be won.
 
@@ -474,7 +475,7 @@ to the right to go down it, and none of the choices was a step that small.
 
 ### The short way: Star World
 
-`tools/smw/star-road.sbm` plays the game from power on to the credits in 44607 frames, about 12.4 minutes, of which the last
+`tools/smw/star-road.sbm` plays the game from power on to the credits in 44518 frames, about 12.3 minutes, of which the last
 3900 are waiting after Bowser's last hit. It finds 11 exits, and ends with 7E0100 at 1B and 7E13C6 at 8. Like the
 long way it is a way through, and says nothing about the best time.
 
@@ -489,7 +490,7 @@ long way it is a way through, and says nothing about the best time.
 | Star World 3, by its key | 987 |
 | Star World 4, by its key | 2010 |
 | The warp to the front door, and up to the roof | 3414 |
-| The fight, to his last hit | 7240 |
+| The fight, to his last hit | 7151 |
 
 Each level counts from map to map. Where the keys and keyholes are is in the levels' lists of sprites in the ROM, so
 nothing had to be explored: `tools/smw/aim.py` searches along points given by hand. This finds the key of Star World 1
@@ -581,7 +582,7 @@ round, and in making the second hit as early as it counts, 77 frames after the f
 took 186, 218 and 167 frames up to the first hits, and in the first round Mario got hurt, which stops the game for 48
 frames. `tools/smw/throws.py` varies a short list of moves instead: where to wait, when to jump, how far to carry, when to
 throw. It takes 105, 117 and 157 frames, and the rounds now last 1639, 3228 and 2252 frames instead of 1720, 3328 and
-2261. This is the best found, not a bound.
+2261. This is the best found, not a bound. Earlier first hits are of no use if the second Mechakoopa is then too far away.
 
 Another glitch was tried and left out. A shell thrown straight up copies a turn block one place to the left, if it rises
 5 to 8 pixels left of the block's edge, with no sideways speed, in an even frame. The game pushes it out of the wall
