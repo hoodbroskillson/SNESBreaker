@@ -539,7 +539,7 @@ What was learned on the way:
 `tools/smw/star-road-glitched.sbm` takes the same route in 43767 frames, about 12.1 minutes, again with 3900 of them
 waiting after Bowser's last hit. It also ends with 7E0100 at 1B, 11 exits and 7E13C6 at 8. It is a movie of its own because
 runs with and without such glitches are compared with different records. The glitch is known from the fastest
-published runs of this route. What exactly has to happen was worked out here from the ROM, and the presses were searched.
+published runs of this route. What exactly has to happen was worked out from the game's code and from trials, and the presses were searched.
 
 Iggy's castle is beaten in its first room, by touching a goal sphere that Mario brought along in his item box:
 
