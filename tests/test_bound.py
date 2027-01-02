@@ -13,14 +13,14 @@ import unittest
 BINARY = ""
 
 
-def ask(start, goal, early, late, mark, turn, meter, *more):
+def ask(start, goal, early, late, turn, meter, *more):
     words = [",".join(map(str, each)) for each in (start, early, late, meter)]
     return subprocess.run([BINARY, "bound", "--start", words[0], "--goal", str(goal), "--early", words[1],
-                           "--late", words[2], "--mark", str(mark), "--turn", str(turn), "--meter", words[3], *more],
+                           "--late", words[2], "--turn", str(turn), "--meter", words[3], *more],
                           capture_output=True, text=True)
 
 
-def race(start, goal, early, late, mark, turn, meter, share, longest):
+def race(start, goal, early, late, turn, meter, share, longest):
     """Frames to the goal of one who takes as much of what he may have as `share` says each time."""
     (place, speed, fullest), (need, rise, full) = start, meter
     for frame in range(longest):
@@ -28,8 +28,8 @@ def race(start, goal, early, late, mark, turn, meter, share, longest):
             return frame
         if speed >= need:
             fullest += int(rise * share())
-        push, gain, top = late if fullest >= full or place >= mark else early
-        place += int((speed // 256 + push) * share())
+        gain, top = late if fullest >= full else early
+        place += int(speed // 256 * share())
         speed = int(min(max(speed + gain, turn), top) * share())
     return longest
 
@@ -39,9 +39,9 @@ class Bound(unittest.TestCase):
         chance = random.Random(1)
         for _ in range(150):
             r = chance.randrange
-            early = r(3), 1 + r(500), 1 + r(9000)
-            late = tuple(most + r(more) for most, more in zip(early, (20, 1000, 4000)))
-            case = ((r(300), r(3000), r(20)), r(6000), early, late, r(8000), r(1500), (r(9000), r(4), r(120)))
+            early = 1 + r(500), 1 + r(9000)
+            late = tuple(most + r(more) for most, more in zip(early, (1000, 4000)))
+            case = ((r(300), r(3000), r(20)), r(6000), early, late, r(1500), (r(9000), r(4), r(120)))
             answer = ask(*case, "--limit", "3000")
             self.assertEqual(answer.returncode, 0, answer.stderr)
             least = int(answer.stdout)
@@ -50,16 +50,16 @@ class Bound(unittest.TestCase):
                 self.assertGreaterEqual(race(*case, lambda: chance.uniform(low, 1), least + 1), least, case)
 
     def test_late_may_not_be_less_than_early(self):
-        good = (0, 0, 0), 5000, (1, 300, 9000), (1, 300, 9000), 9999, 0, (0, 1, 9)
+        good = (0, 0, 0), 5000, (300, 9000), (300, 9000), 0, (0, 1, 9)
         self.assertEqual(ask(*good).returncode, 0)
-        for late in ((0, 300, 9000), (1, 299, 9000), (1, 300, 8999)):
+        for late in ((299, 9000), (300, 8999)):
             self.assertEqual(ask(*good[:3], late, *good[4:]).returncode, 1)
 
     def test_numbers_too_large_end_it_early(self):
         """An answer that is too small is still a lower bound."""
         most = 10 ** 15 - 1
-        answer = ask((0, 0, 0), most, (most, most, most), (most, most, most), 0, 0, (0, most, 0))
-        self.assertEqual((answer.returncode, answer.stdout), (0, "1\n"))
+        answer = ask((0, 0, 0), 5, (0, 0), (0, 0), 0, (0, most, most))    # he never moves, but the meter grows
+        self.assertEqual((answer.returncode, answer.stdout), (0, f"{2 ** 64 // most}\n"))
 
 
 if __name__ == "__main__":

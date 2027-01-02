@@ -9,10 +9,9 @@ from std.Path use refl, subst, sym
 abbrev Behind : At → At → Type 0
 Behind a b = (a.place ≤ b.place) × (a.speed ≤ b.speed) × (a.meter ≤ b.meter)
 
-mono : (r : Rules) → Sane r → (x y m n v w : ℕ) → x ≤ y → m ≤ n → v ≤ w →
-    ((phase r x m).push ≤ (phase r y n).push) × ((phase r x m).top ≤ (phase r y n).top) × (wish r x m v ≤ wish r y n w)
-mono r sane x y m n v w far le le' =
-    (grind only (sane, far, le), grind only (sane, far, le), grind only (sane, far, le, le'))
+mono : (r : Rules) → Sane r → (m n v w : ℕ) → m ≤ n → v ≤ w →
+    ((phase r m).top ≤ (phase r n).top) × (wish r m v ≤ wish r n w)
+mono r sane m n v w le le' = (grind only (sane, le), grind only (sane, le, le'))
 
 capped-most : (x v c w d : ℕ) → x ≤ v → x ≤ c → v ≤ w → c ≤ d → x ≤ capped w d
 capped-most x v c w d a b e f = grind only (a, b, e, f)
@@ -20,10 +19,10 @@ capped-most x v c w d a b e f = grind only (a, b, e, f)
 keeps-up : (r : Rules) → Sane r → (a a' b : At) → Behind a b → Obeys r a a' → Behind a' (fastest r b)
 keeps-up r sane a a' b behind obeys =
     let full : a'.meter ≤ fuller r b = grind only (behind, obeys) in
-    let all = mono r sane a.place b.place a'.meter (fuller r b) a.speed b.speed behind.0 full behind.1 in
-    (omega only (behind.0, behind.1, obeys.0, all.0),
-     capped-most a'.speed (wish r a.place a'.meter a.speed) (phase r a.place a'.meter).top
-        (wish r b.place (fuller r b) b.speed) (phase r b.place (fuller r b)).top obeys.1 obeys.2 all.2 all.1,
+    let all = mono r sane a'.meter (fuller r b) a.speed b.speed full behind.1 in
+    (omega only (behind.0, behind.1, obeys.0),
+     capped-most a'.speed (wish r a'.meter a.speed) (phase r a'.meter).top
+        (wish r (fuller r b) b.speed) (phase r (fuller r b)).top obeys.1 obeys.2 all.1 all.0,
      full)
 
 shift : (r : Rules) (a : At) (n : ℕ) → after r (fastest r a) n ≡ after r a (suc n)

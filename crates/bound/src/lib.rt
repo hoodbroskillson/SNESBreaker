@@ -10,10 +10,9 @@
 #![total]
 
 /// What one frame can bring at most. Speeds count 1/256 of a unit of place a frame.
+/// What moves a player besides the speed, such as a wall, belongs in the place to start from.
 #[derive(Clone, Copy)]
 pub struct Phase {
-    /// Place gained on top of the speed, as when a wall pushes him on.
-    pub push: u64,
     /// Speed gained.
     pub gain: u64,
     /// The top speed.
@@ -22,11 +21,10 @@ pub struct Phase {
 
 #[derive(Clone, Copy)]
 pub struct Rules {
-    /// As long as the meter has never been full and he was never at `mark`,
+    /// As long as the meter has never been full,
     pub early: Phase,
-    /// and from the frame on in which it is, or that begins there.
+    /// and from the frame on in which it is.
     pub late: Phase,
-    pub mark: u64,
     /// A speed that can be had at once, whatever it was before, as in turning round.
     pub turn: u64,
     /// The meter only rises at this speed or more,
@@ -51,8 +49,8 @@ fn next(rules: &Rules, p: &Pace) -> Option<Pace>
     ensures fastest { (q : _) → result ≡ Some q → specs.at q ≡ specs.fastest rules.now (specs.at p.now) }
 {
     let meter = if rules.need <= p.speed { p.meter.checked_add(rules.rise)? } else { p.meter };
-    let phase = if rules.full <= meter || rules.mark <= p.place { rules.late } else { rules.early };
-    let place = p.place.checked_add(p.speed / 256)?.checked_add(phase.push)?;
+    let phase = if rules.full <= meter { rules.late } else { rules.early };
+    let place = p.place.checked_add(p.speed / 256)?;
     let more = p.speed.checked_add(phase.gain)?;
     let wish = if more <= rules.turn { rules.turn } else { more };
     let speed = if wish <= phase.top { wish } else { phase.top };
@@ -63,7 +61,7 @@ fn next(rules: &Rules, p: &Pace) -> Option<Pace>
 pub fn sane(rules: &Rules) -> bool
     ensures sane { result ≡ true → specs.Sane rules.now }
 {
-    rules.early.push <= rules.late.push && rules.early.gain <= rules.late.gain && rules.early.top <= rules.late.top
+    rules.early.gain <= rules.late.gain && rules.early.top <= rules.late.top
 }
 
 /// A number of frames in which not even the fastest gets to `goal`: after any fewer than this he is

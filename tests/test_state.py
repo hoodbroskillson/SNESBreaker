@@ -77,7 +77,7 @@ def check_fields():
     known = {name for name, _, _ in STRUCTS}
     for path in sorted((ROOT / "crates").glob("*/src/*.rt")):
         for name, _ in structs(path.relative_to(ROOT)):
-            if name not in known and name not in NOT_STATE and "crates/search" not in str(path):
+            if name not in known and name not in NOT_STATE and not {"search", "bound"} & set(path.parts):
                 wrong.append(f"{path.relative_to(ROOT)}: is struct {name} part of the state? Say so in {Path(__file__).name}")
     used = set()
     for name, where, by in STRUCTS:
