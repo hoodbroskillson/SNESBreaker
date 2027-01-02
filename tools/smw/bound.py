@@ -96,6 +96,14 @@ def test(console, seed, seconds, first):
     return count, found, best, most
 
 
+def fewest(binary, start, place):
+    """The number of frames that the checked calculation gives from that place."""
+    words = [",".join(map(str, each)) for each in ((place, start.speed, start.meter), EARLY, LATE, (NEED, RISE, FULL))]
+    return int(subprocess.run([binary, "bound", "--start", words[0], "--goal", str(GOAL), "--early", words[1],
+                               "--late", words[2], "--turn", str(TURN), "--meter", words[3]],
+                              check=True, capture_output=True, text=True).stdout)
+
+
 def consoles_at_hall(options):
     """A console for each worker, with the start of the hall loaded, and what the movie presses from there on."""
     movie = os.path.join(os.path.dirname(os.path.abspath(__file__)), "star-road.sbm")
@@ -137,11 +145,15 @@ def main():
     for line in [line for part in parts for line in part[1]][:20]:
         print(line)
     print(f"he got {max(part[3] for part in parts) / 16} pixels beyond the speeds in one run at most; {EXTRA / 16} are allowed")
-    words = [",".join(map(str, each)) for each in ((start.place, start.speed, start.meter), EARLY, LATE, (NEED, RISE, FULL))]
-    least = subprocess.run([options.binary, "bound", "--start", words[0], "--goal", str(GOAL),
-                            "--early", words[1], "--late", words[2], "--turn", str(TURN), "--meter", words[3]],
-                           check=True, capture_output=True, text=True).stdout.strip()
+    least = fewest(options.binary, start, start.place)
     print(f"by the rules he needs at least {least} frames; the soonest here took {min((p[2] for p in parts if p[2]), default='-')}")
+    if options.rules == "routine":
+        low, high = 1, least    # what he needs if a wall pushes him in every frame is between these
+        while high - low > 1:
+            tried = (low + high) // 2
+            good = fewest(options.binary, start, start.reached + 16 * (tried - 1)) >= tried
+            low, high = (tried, high) if good else (low, tried)
+        print(f"if a wall pushed him in every frame he would still need at least {low}")
     for console in consoles:
         console.close()
     bad = sum(count[rule] for rule in ("place", "speed", "top", "meter", "need"))

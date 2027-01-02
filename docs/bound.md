@@ -7,14 +7,15 @@ hundred, and it works in another way. Instead of inputs it looks at what one fra
 
 It is about **the first hall of Bowser's castle in Super Mario World (USA)**, from the state in which
 `tools/smw/star-road.sbm` enters it (after frame 30150) to x = 24C hexadecimal, the leftmost place from which the second door opens.
-The movie needs 222 frames. There are two bounds, by two sets of rules:
+The movie needs 222 frames. There are three bounds, from the one that takes least for granted to the highest:
 
 | Rules | An input that obeys them in every frame needs at least | How the rules are known |
 | --- | --- | --- |
-| *routine* | **197 frames** | speed, run meter and place: every way through the game's own code for them was tried. How often walls push: tested |
+| *routine*, with a wall pushing him in every frame | **157 frames** | every way through the game's own code for speed, run meter, place and walls was tried |
+| *routine* | **197 frames** | the same, but how often walls push is tested |
 | *steady* | **208 frames** | tested only |
 
-And what holds for both:
+What holds for all:
 
 | Part | How it is known |
 | --- | --- |
@@ -51,6 +52,14 @@ The allowance is the weakest rule, as nothing proves it. Under *routine* the mos
 one crossing. Under *steady* it was 14.5 pixels of 32
 at most, in 28 beam searches that wanted just that, and 9.5 when he was to fly as early as he can. Flight costs more on the way up than
 it brings, which is why it does not add up.
+
+**Without an allowance.** A wall pushes by one pixel a frame at most. So to show that he cannot be there within N frames, let him start
+N pixels further on, and take one pixel back after each frame: a push then only makes up for what is taken. With N = 156 the theorem says
+that he is not there after 156 frames, so he needs 157.
+
+Where a push can happen at all is known in outline. The hall has three things with right-hand edges at his height before the goal, the two
+number signs and the block between them. Elsewhere his body would have to be in the floor or the ceiling, and it was seen only in
+the moment in which he hits the ceiling, or the block from below: 4 times in some 500,000 frames. That is tested, not shown.
 
 ## Every way through the game's code
 
