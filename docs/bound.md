@@ -11,7 +11,7 @@ The movie needs 222 frames. There are two bounds, by two sets of rules:
 
 | Rules | An input that obeys them in every frame needs at least | How the rules are known |
 | --- | --- | --- |
-| *routine* | **197 frames** | speed and run meter: every way through the game's own routine was tried. Place and walls: tested |
+| *routine* | **197 frames** | speed, run meter and place: every way through the game's own code for them was tried. How often walls push: tested |
 | *steady* | **208 frames** | tested only |
 
 And what holds for both:
@@ -52,7 +52,7 @@ one crossing. Under *steady* it was 14.5 pixels of 32
 at most, in 28 beam searches that wanted just that, and 9.5 when he was to fly as early as he can. Flight costs more on the way up than
 it brings, which is why it does not add up.
 
-## Every way through the game's routine
+## Every way through the game's code
 
     python3 -I tools/smw/speed.py BINARY ROM --state HALL
 
@@ -61,13 +61,17 @@ can do. So `tools/smw/speed.py` reads the routine from your ROM and goes through
 with the rest of memory unknown: where it could branch either way it goes both, and it tries each entry of a table that could be meant.
 Of 16,860 ends from 1522 starts all obey rules 2 to 5, and all speeds that come out are among those started from, so no others can arise.
 
-That leaves these things, which the tool tests by playing at random and asking of every frame if it is one of those ends:
+Two more pieces of code got the same treatment. The one at $00DC4F moves him by exactly the whole units of his speed, for every speed
+and fraction. The one at $00EA13 moves him by exactly one pixel to either side when he touches a wall. So rule 1 holds too, and a push is
+never more than a pixel a frame. What is not shown is how often he can be pushed. That is the allowance.
+
+That leaves these things, which the tool tests by playing at random and asking of every frame if it is one that the code allows:
 
 - The ground is flat and not slippery, and he does not fly before the meter was full. In flight he counts as on one of two slopes.
-- Nothing else changes speed or meter in this hall, except that walls take away the whole units of the speed.
+- Nothing else changes speed, meter or place in this hall, except that walls take away the whole units of the speed.
 - The tool itself reads the processor's instructions as the processor does.
 
-In 142,551 frames of random play there was none that the tool had not found.
+In 208,919 frames of random play every frame was one that the code allows.
 
 It was worth it. Before, the late top speed was given as 51.5, the most that a million frames of random play and a search for fast flight
 had met. The routine allows 53.5.

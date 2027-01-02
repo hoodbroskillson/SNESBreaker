@@ -1,4 +1,4 @@
-"""Shows what Super Mario World (USA) can do to Mario's speed in a frame, from its own code. docs/bound.md says what for.
+"""Shows what Super Mario World (USA) can do to Mario's speed and place in a frame, from its own code. docs/bound.md says what for.
 
     python3 -I tools/smw/speed.py BINARY ROM [--seconds N] [--seed N] [--workers N] [--state FILE]
 
@@ -6,12 +6,13 @@ The game has one routine that changes his running speed and the run meter. This 
 meter and every content that the rest of the memory can have: a byte that is not known is the set of all its values,
 where the routine can branch both ways it goes both ways, and where a byte picks a place in a table each place is tried.
 It starts from every speed that is a multiple of 1/2 up to the top, checks that no other speed comes out, and that what
-comes out obeys the rules. That covers every frame, as far as this holds:
+comes out obeys the rules. Two more pieces of code get the same: the one that moves him by his speed, which has to do so
+exactly, and the one for walls, which may push him by one pixel. That covers every frame, as far as this holds:
 
 - the bytes in GIVEN are as it says there, and he does not fly before the run meter was full
-- nothing but this routine changes his speed or the meter, except that a wall can take the whole units of the speed away
+- nothing else changes his speed, his place or the meter, but that a wall can take the whole units of the speed away
 
-Random play in the hall then tests both: every frame has to be one that the routine was found to allow.
+Random play in the hall then tests both: every frame has to be one that they were found to allow.
 The ROM is read here and nothing of it is in this file.
 """
 import argparse
@@ -22,10 +23,12 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bound import FULL, METER, MODE, NEED, RISE, RULES, SPEED, TRIGGER, TURN, consoles_at_hall, presses
+from bound import FULL, METER, MODE, NEED, PART, PLACE, RISE, RULES, SPEED, TRIGGER, TURN, consoles_at_hall, presses
 from play import DYING, LEVEL
 
-START = 0xD5F2                     # where the routine begins, in bank 0
+START = 0xD5F2                     # where the routine for the speed begins, in bank 0
+MOVE = 0xDC4F                      # the one that moves him, to the side if X is 0
+WALL, WALL_END = 0xEA13, 0xEA20    # what a wall that he touches does to his place. A has the side: 1 or 2, or 3 for both
 PUFF = 0xFE4A                      # draws a puff of smoke. It is not followed: all that is taken of it is that X and Y stay
 SPEED_LOW, SPEED_HIGH, SLIPPERY, FACING, SLOPE, ON_SLOPE, FLIGHT = 0x7A, 0x7B, 0x86, 0x76, 0x13E1, 0x13EE, 0x1407
 ANY, BIT = frozenset(range(256)), frozenset((0, 1))
@@ -35,17 +38,18 @@ GIVEN = {SLIPPERY: FLAT, FACING: BIT, SLOPE: FLAT, ON_SLOPE: FLAT}    # before t
 _, EARLY, LATE = RULES["routine"]    # the most he gains and the top speed, before the meter was full and after
 DIRECTION = 0x01                   # the routine keeps the way he wants to go here
 # What it stores elsewhere counts as not known afterwards. That can only add ways, and far fewer have to be told apart.
-KEPT = {SPEED_LOW, SPEED_HIGH, METER, SLOPE, DIRECTION}
+KEPT = {SPEED_LOW, SPEED_HIGH, METER, SLOPE, DIRECTION, PLACE[0], PLACE[0] + 1, PART}
 STEP = 128                         # speeds come in multiples of this
 BRANCHES = {0x10: ("n", 0), 0x30: ("n", 1), 0xD0: ("z", 0), 0xF0: ("z", 1), 0x90: ("c", 0), 0xB0: ("c", 1),
             0x50: ("v", 0), 0x70: ("v", 1)}
-# What an instruction does, and how it says with what: a number, a place in the first page, a place, a place plus X or Y.
-LOADS = {0xA9: ("a", "#"), 0xA5: ("a", "d"), 0xAD: ("a", "m"), 0xBD: ("a", "x"), 0xB9: ("a", "y"), 0xA2: ("x", "#"),
+# What an instruction does, and how it says with what: a number, a place in the first page,
+# the same plus X, a place, a place plus X or Y.
+LOADS = {0xA9: ("a", "#"), 0xA5: ("a", "d"), 0xAD: ("a", "m"), 0xBD: ("a", "x"), 0xB9: ("a", "y"), 0xB5: ("a", "e"), 0xA2: ("x", "#"),
          0xA6: ("x", "d"), 0xAE: ("x", "m"), 0xA0: ("y", "#"), 0xA4: ("y", "d"), 0xAC: ("y", "m"), 0xBC: ("y", "x")}
 STORES = {0x85: ("a", "d"), 0x8D: ("a", "m"), 0x86: ("x", "d"), 0x8E: ("x", "m"), 0x84: ("y", "d"), 0x8C: ("y", "m"),
-          0x64: (None, "d"), 0x9C: (None, "m")}
+          0x64: (None, "d"), 0x9C: (None, "m"), 0x95: ("a", "e"), 0x9D: ("a", "x")}
 SUMS = {0x29: ("and", "#"), 0x49: ("xor", "#"), 0x5D: ("xor", "x"), 0x59: ("xor", "y"), 0x05: ("or", "d"),
-        0x0D: ("or", "m"), 0x69: ("add", "#"), 0x65: ("add", "d"), 0x79: ("add", "y"), 0xE9: ("sub", "#"),
+        0x0D: ("or", "m"), 0x69: ("add", "#"), 0x65: ("add", "d"), 0x79: ("add", "y"), 0x7D: ("add", "x"), 0x75: ("add", "e"), 0x09: ("or", "#"), 0xE9: ("sub", "#"),
         0xF9: ("sub", "y"), 0xFD: ("sub", "x")}
 COMPARES = {0xC9: ("a", "#"), 0xC5: ("a", "d"), 0xCD: ("a", "m"), 0xD9: ("a", "y"), 0xC0: ("y", "#"), 0xE0: ("x", "#")}
 MOVES = {0x8A: ("x", "a", 0), 0x98: ("y", "a", 0), 0xAA: ("a", "x", 0), 0xA8: ("a", "y", 0), 0x1A: ("a", "a", 1),
@@ -58,8 +62,8 @@ def signed(number, bits):
 
 class Way:
     """One way through the routine: registers, flags and bytes of memory, each as the set of what it can be."""
-    def __init__(self, memory):
-        self.at, self.wide, self.back, self.memory = START, False, (), memory
+    def __init__(self, memory, at=START):
+        self.at, self.wide, self.back, self.saved, self.memory = at, False, (), (), memory
         self.a = self.x = self.y = ANY
         self.n = self.z = self.c = self.v = BIT
 
@@ -69,7 +73,7 @@ class Way:
         return other
 
     def key(self):
-        return (self.at, self.wide, self.back, self.a, self.x, self.y, self.n, self.z, self.c, self.v,
+        return (self.at, self.wide, self.back, self.saved, self.a, self.x, self.y, self.n, self.z, self.c, self.v,
                 frozenset(self.memory.items()))
 
 
@@ -90,15 +94,19 @@ class Routine:
         """Every speed and meter that can come out."""
         memory = {**GIVEN, SLOPE: WINGS if flying else FLAT, FLIGHT: ANY if flying else FLAT, SPEED_LOW: frozenset((speed & 255,)),
                   SPEED_HIGH: frozenset((speed >> 8 & 255,)), METER: frozenset((meter,))}
-        found, ways, seen = set(), [Way(memory)], set()
+        return {(signed(s, 16), m) for way in self.ends(Way(memory)) for s in self.read(way, SPEED_LOW, True)
+                for m in self.read(way, METER, False)}
+
+    def ends(self, start, last=None):
+        """Every way from there, at the end of the routine or at the place `last`."""
+        found, ways, seen = [], [start], set()
         while ways:
             way = ways.pop()
             while way.key() not in seen:
                 seen.add(way.key())
-                ends = self.follow(way)
-                if ends is None:    # the end of the routine
-                    found |= {(signed(s, 16), m) for s in self.read(way, SPEED_LOW, True)
-                              for m in self.read(way, METER, False)}
+                ends = self.follow(way) if way.at != last else None
+                if ends is None:
+                    found.append(way)
                     break
                 if ends:
                     way, *more = ends
@@ -127,6 +135,10 @@ class Routine:
             way.at, way.back = way.back[-1], way.back[:-1]
         elif code in (0xC2, 0xE2) and first == 0x20:
             way.at, way.wide = here + 2, code == 0xC2
+        elif code == 0x08:
+            way.at, way.saved = here + 1, way.saved + ((way.wide, way.n, way.z, way.c, way.v),)
+        elif code == 0x28:
+            way.at, (way.wide, way.n, way.z, way.c, way.v), way.saved = here + 1, way.saved[-1], way.saved[:-1]
         elif code in (0x18, 0x38):
             way.at, way.c = here + 1, frozenset((int(code == 0x38),))
         elif code in MOVES:
@@ -155,13 +167,16 @@ class Routine:
         if table is None:
             raise SystemExit(f"the routine has an instruction that is not known here: {code:02X} at {way.at:04X}. Is it the USA ROM?")
         what, how = table[code]
-        if how in "xy" and len(getattr(way, how)) > 1:    # one way for each place in the table
-            if len(getattr(way, how)) > 16:
+        index = {"x": "x", "e": "x", "y": "y"}.get(how)
+        if index and len(getattr(way, index)) > 1:    # one way for each place in the table
+            if len(getattr(way, index)) > 16:
                 raise SystemExit(f"anything could be read at {way.at:04X}")
-            return [way.copy(**{how: frozenset((value,))}) for value in getattr(way, how)]
+            return [way.copy(**{index: frozenset((value,))}) for value in getattr(way, index)]
         wide = way.wide and not (table is LOADS and what != "a")
-        place = first if how == "d" else word if how == "m" else word + next(iter(getattr(way, how))) if how in "xy" else None
-        way.at += 2 if how == "d" or how == "#" and not wide else 3
+        place = first if how in "de" else word
+        if index:
+            place += next(iter(getattr(way, index)))
+        way.at += 2 if how in "de" or how == "#" and not wide else 3
         if table is STORES:
             values = getattr(way, what) if what else frozenset((0,))
             if place in KEPT:
@@ -226,12 +241,39 @@ def check(path, pool):
     return table, wrong
 
 
+def check_moves(path):
+    """How many cases were tried of moving him and of walls, and those that do something else than they should."""
+    routine, cases, wrong = Routine(path), 0, []
+    sixteenths = 16 * 0x10000
+    for x in (0, 1, 0x7F, 0xFF, 0x100, 0x24C, 0x1FFF, 0xFFFF):
+        at = {PLACE[0]: frozenset((x & 255,)), PLACE[0] + 1: frozenset((x >> 8,))}
+
+        def places(ends):
+            return {n * 16 + part // 16 for way in ends for n in routine.read(way, PLACE[0], True) for part in routine.read(way, PART, False)}
+
+        for part in range(0, 256, 16):
+            for high in range(256):
+                way = Way({**at, PART: frozenset((part,)), SPEED_HIGH: frozenset((high,))}, MOVE)
+                way.x = frozenset((0,))
+                cases += 1
+                if places(routine.ends(way)) != {(x * 16 + part // 16 + signed(high, 8)) % sixteenths}:
+                    wrong.append(("move", x, part, high))
+            for side in (1, 2, 3):
+                way = Way({**at, PART: frozenset((part,))}, WALL)
+                way.a = frozenset((side,))
+                cases += 1
+                if not places(routine.ends(way, WALL_END)) <= {((x + by) * 16 + part // 16) % sixteenths for by in (-1, 1)}:
+                    wrong.append(("wall", x, part, side))
+    return cases, wrong
+
+
 def compare(console, seed, seconds, table):
     """Plays at random and gives the count of frames, and those that the routine does not explain."""
     chance, until, frames, odd = random.Random(seed), time.time() + seconds, 0, []
     while time.time() < until:
         seen, late = console.load(0), False
         for pad in presses(chance):
+            place = int.from_bytes(seen[-2], "little") * 16 + seen[-1][0] // 16
             speed, meter = signed(int.from_bytes(seen[0], "little"), 16), seen[1][0]
             seen = console.step(pad)
             if seen[3][0] != LEVEL or seen[2][0] == DYING:
@@ -246,8 +288,10 @@ def compare(console, seed, seconds, table):
             given = all(each[0] in (WINGS if late and place == SLOPE else values)
                         for each, (place, values) in zip(seen[5:], GIVEN.items())) and (late or not seen[4][0])
             still = (speed, meter) == (after, filled)    # the game waits, or the routine was left out
-            if not given or not still and after not in ends and after not in {s & 255 for s in ends}:
-                odd.append((speed / 256, meter, after / 256, filled, [each[0] for each in seen[4:]]))
+            gone = int.from_bytes(seen[-2], "little") * 16 + seen[-1][0] // 16 - place
+            moved = any(abs(gone - by) in (0, 16) for by in (speed >> 8, 0))
+            if not moved or not given or not still and after not in ends and after not in {s & 255 for s in ends}:
+                odd.append((speed / 256, meter, after / 256, filled, [each[0] for each in seen[4:]], gone))
     return frames, odd
 
 
@@ -265,20 +309,24 @@ def main():
     print(f"{len(table)} starts, {sum(map(len, table.values()))} different ends; {len(wrong)} break a rule")
     for each in wrong[:20]:
         print(each)
+    cases, wrong_moves = check_moves(options.rom)
+    print(f"{cases} cases of moving and of walls; {len(wrong_moves)} do something else")
+    for each in wrong_moves[:20]:
+        print(each)
     consoles, _ = consoles_at_hall(options)
     for console in consoles:
-        console.watch(SPEED, METER, TRIGGER, MODE, FLIGHT, *GIVEN)
+        console.watch(SPEED, METER, TRIGGER, MODE, FLIGHT, *GIVEN, PLACE, PART)
         console.save(0)
     with ThreadPoolExecutor(options.workers) as pool:
         parts = list(pool.map(lambda n: compare(consoles[n], options.seed * 1000 + n, options.seconds, table),
                               range(len(consoles))))
     odd = [each for part in parts for each in part[1]]
-    print(f"{sum(part[0] for part in parts)} frames of random play; {len(odd)} are not as the routine allows")
+    print(f"{sum(part[0] for part in parts)} frames of random play; {len(odd)} are not as the code allows")
     for each in odd[:20]:
         print(each)
     for console in consoles:
         console.close()
-    sys.exit(bool(wrong or odd))
+    sys.exit(bool(wrong or wrong_moves or odd))
 
 
 if __name__ == "__main__":
