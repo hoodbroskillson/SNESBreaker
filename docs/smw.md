@@ -568,7 +568,7 @@ he waits 5 frames on the map for it.
 
 ### The short way with glitches
 
-`tools/smw/star-road-glitched.sbm` takes the same route in 43569 frames, about 12.1 minutes, again with 3900 of them
+`tools/smw/star-road-glitched.sbm` takes the same route in 43001 frames, about 11.9 minutes, again with 3900 of them
 waiting after Bowser's last hit. It also ends with 7E0100 at 1B, 11 exits and 7E13C6 at 8. It is a movie of its own because
 runs with and without such glitches are compared with different records. The glitch is known from the fastest
 published runs of this route. What exactly has to happen was worked out from the game's code and from trials, and the presses were searched.
@@ -590,30 +590,33 @@ Iggy's castle is beaten in its first room, by touching a goal sphere that Mario 
 
 | Part | frames |
 |---|---:|
-| Power on, and Yoshi's Island 2 riding Yoshi, to the start of Yoshi's Island 1 | 4638 |
-| Yoshi's Island 1, with the sphere, to the start of Yoshi's Island 3 | 2779 |
-| Yoshi's Island 3 | 2449 |
+| Power on, and Yoshi's Island 2 riding Yoshi | 4188 |
+| Yoshi's Island 1, with the sphere | 2890 |
+| Yoshi's Island 3 | 2768 |
 | Yoshi's Island 4 | 2300 |
 | Iggy's castle, with the sphere | 1214 |
-| Donut Plains 1, by its key | 2484 |
-| Donut Secret 1, by its key | 2870 |
-| Donut Secret House, by its boss | 3821 |
-| Star World 1, by its key, with the warp there | 1301 |
-| Star World 2, by its key | 2284 |
-| Star World 3, by its key | 987 |
-| Star World 4, by its key | 2006 |
-| The warp to the front door, and up to the roof | 3409 |
-| The fight, to his last hit | 7127 |
+| Donut Plains 1, by its key | 2368 |
+| Donut Secret 1, by its key | 2771 |
+| Donut Secret House, by its boss | 3864 |
+| Star World 1, by its key, with the warp there | 1256 |
+| Star World 2, by its key | 2314 |
+| Star World 3, by its key | 971 |
+| Star World 4, by its key | 1907 |
+| The warp to the front door, and up to the roof | 3167 |
+| The fight, to his last hit | 7123 |
 
-The sphere costs some 3150 frames and saves some 4000. The levels after the castle are those of the other movie,
-with the same presses given for the new times. Only the fight had to be searched again.
+Here too each part ends with the first frame of the next map. The sphere costs some 3150 frames and saves some 4000. The levels after the castle are those of the other movie,
+with the same presses given for the new times. Only the last room before the roof and the fight had to be searched again.
 
 Most of the fight runs on fixed timers. What can be won lies between the Mechakoopas' arrival and the first hit of each
 round, and in making the second hit as early as it counts, 77 frames after the first. The beam in `tools/smw/bowser.py`
 took 186, 218 and 167 frames up to the first hits, and in the first round Mario got hurt, which stops the game for 48
 frames. `tools/smw/throws.py` varies a short list of moves instead: where to wait, when to jump, how far to carry, when to
-throw. It takes 113, 123 and 153 frames, and the rounds now last 1647, 3234 and 2246 frames instead of 1720, 3328 and
+throw. The rounds now last 1650, 3232 and 2241 frames instead of 1720, 3328 and
 2261. This is the best found, not a bound. Earlier first hits are of no use if the second Mechakoopa is then too far away.
+Where Bowser is when he drops the Mechakoopas matters as much, and depends on what Mario did while waiting. In one second
+round he hung at the left edge of the screen, and no second hit was found in ten minutes. Of six other ways to wait, all equally
+long, one led to both hits in 282 frames.
 
 Another glitch was tried and left out. A shell thrown straight up copies a turn block one place to the left, if it rises
 5 to 8 pixels left of the block's edge, with no sideways speed, in an even frame. The game pushes it out of the wall
