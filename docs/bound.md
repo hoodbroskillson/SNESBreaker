@@ -5,20 +5,25 @@ hundred, and it works in another way. Instead of inputs it looks at what one fra
 
 ## The result so far
 
-**The first hall of Bowser's castle in Super Mario World (USA), from the state in which `tools/smw/star-road.sbm` enters it
-(after frame 30150) to x = 24C hexadecimal, the leftmost place from which the second door opens: an input that obeys the
-rules below in every frame needs at least 208 frames.** The movie needs 222.
+It is about **the first hall of Bowser's castle in Super Mario World (USA)**, from the state in which
+`tools/smw/star-road.sbm` enters it (after frame 30150) to x = 24C hexadecimal, the leftmost place from which the second door opens.
+The movie needs 222 frames. There are two bounds, by two sets of rules:
+
+| Rules | An input that obeys them in every frame needs at least | How the rules are known |
+| --- | --- | --- |
+| *routine* | **197 frames** | speed and run meter: every way through the game's own routine was tried. Place and walls: tested |
+| *steady* | **208 frames** | tested only |
+
+And what holds for both:
 
 | Part | How it is known |
 | --- | --- |
 | Who obeys the rules is never ahead of the fastest that the rules allow | theorem `sound`, in `crates/bound/proofs/Soundness.antt` |
-| That fastest one is not at the goal after any fewer than 208 frames | contract of `fewest`, in `crates/bound/src/lib.rt` |
-| The game obeys the rules | **tested only**, by `tools/smw/bound.py` |
+| That fastest one is not at the goal after any fewer frames | contract of `fewest`, in `crates/bound/src/lib.rt` |
 | The start and the goal are the ones named | measured |
 
 So this is not yet a theorem about the game. It is one about everybody who obeys five rules, and the rules are short enough to
-be checked against the game, by more tests or, some day, by a proof about its code. A single frame of play that breaks one
-takes the bound away. Please send it if you find one.
+be checked against the game. A single frame of play that breaks one takes the bound away. Please send it if you find one.
 
 ## The rules
 
@@ -26,43 +31,69 @@ The theorem sees three numbers: the **place**, in 1/16 pixel; the **speed** to e
 fullest that the run **meter** has been so far. A frame is *early* as long as the meter has never been full (112), and *late* after
 that.
 
-| | early | late |
-| --- | --- | --- |
-| The place grows by at most the speed | | |
-| The speed grows by at most | 384 | 1536 |
-| but may always come to 1152, as in turning round, and counts at most as | 9216 | 12288 |
+1. The place grows by at most the speed.
+2. The speed grows by at most 384 early and 1536 late, but may always come to 1152, as in turning round.
+3. The speed is never above a top, which is in the table.
+4. The meter grows by at most 2 a frame,
+5. and only if the speed was at least 8705.
 
-The meter grows by at most 2 a frame, and only if the speed was at least 8705.
+| | Top speed, early | late | Allowance |
+| --- | --- | --- | --- |
+| *routine* | 9472, or 37 sixteenths of a pixel a frame | 13696, or 53.5 | 24 pixels |
+| *steady* | 9216, or 36 | 12288, or 48 | 32 pixels |
 
-He does get a little further than that. Running swings between 36 and 37 sixteenths of a pixel a frame early and 47 and 49 late,
-flight reaches 51, and edges of walls push him on by up to a pixel a frame. So the place is the furthest that he has been, plus what
-is left of an allowance of 32 pixels for a whole crossing. What he gets beyond the table uses up what he was given at the start.
-Without the allowance the answer would be 219.
+**The allowance.** Edges of walls push him on by up to a pixel a frame on top of his speed. So the place is the furthest that he has
+been, plus what is left of an allowance for a whole crossing. A push then uses up what he was given at the start. In *steady* the
+allowance is also for speed above the top, which then counts as the top: running swings between 36 and 37 early and 47 and 49 late,
+and flight reaches 51.
 
-The allowance is the weakest rule. The most ever used is 14.5 pixels, in 28 beam searches that wanted just that, and 9.5 when he was to
-fly as early as he can. Flight costs more on the way up than it brings, which is why it does not add up frame after frame, but
-nothing proves that.
+The allowance is the weakest rule, as nothing proves it. Under *routine* the most ever used was 8 pixels of 24, from two walls in
+one crossing. Under *steady* it was 14.5 pixels of 32
+at most, in 28 beam searches that wanted just that, and 9.5 when he was to fly as early as he can. Flight costs more on the way up than
+it brings, which is why it does not add up.
+
+## Every way through the game's routine
+
+    python3 -I tools/smw/speed.py BINARY ROM --state HALL
+
+One routine of the game, at $00D5F2, changes his running speed and the meter, and random play can only show what it did, not what it
+can do. So `tools/smw/speed.py` reads the routine from your ROM and goes through it for each speed that is a multiple of 1/2 up to the top,
+with the rest of memory unknown: where it could branch either way it goes both, and it tries each entry of a table that could be meant.
+Of 16,860 ends from 1522 starts all obey rules 2 to 5, and all speeds that come out are among those started from, so no others can arise.
+
+That leaves these things, which the tool tests by playing at random and asking of every frame if it is one of those ends:
+
+- The ground is flat and not slippery, and he does not fly before the meter was full. In flight he counts as on one of two slopes.
+- Nothing else changes speed or meter in this hall, except that walls take away the whole units of the speed.
+- The tool itself reads the processor's instructions as the processor does.
+
+In 142,551 frames of random play there was none that the tool had not found.
+
+It was worth it. Before, the late top speed was given as 51.5, the most that a million frames of random play and a search for fast flight
+had met. The routine allows 53.5.
 
 ## Trying to break them
 
-    python3 -I tools/smw/bound.py BINARY ROM --seconds 50 --seed 1 --state HALL
+    python3 -I tools/smw/bound.py BINARY ROM --rules routine --seconds 50 --seed 1 --state HALL
 
 It follows the movie once, then presses buttons at random and checks each frame against the rules. That is how the rules came to be
 what they are. The first ones had no late frames, no pushes and no turning, and random play broke each of these within a minute. A
 later version took the speed to the right only, and was broken by running to the left, which also fills the meter.
-The rules as they stand held in six rounds with the seeds 61 to 66: 933,197 frames in 4,099 runs, 280,037 of them after the meter was
-full, with at most 5.6 pixels of the allowance used. The 28 beam searches mentioned above broke none either.
+
+*Routine* held in three rounds with the seeds 81 to 83: 470,848 frames in 2,074 runs, 135,794 of them after the meter was full, with no
+more than 4.1 pixels of the allowance used. *Steady* held in six rounds with the seeds 61 to 66: 933,197 frames in 4,099 runs, 280,037 of them after
+the meter was full.
 
 Random play finds what is common, not what is rare. Glitches that take long to set up, such as being moved through walls, would
 hardly be met this way.
 
 ## The command
 
-    snesbreaker bound --start 768,0,0 --goal 9408 --early 384,9216 --late 1536,12288 --turn 1152 --meter 8705,2,112
+    snesbreaker bound --start 640,0,0 --goal 9408 --early 384,9472 --late 1536,13696 --turn 1152 --meter 8705,2,112
 
 - `--start` is place, speed and meter, `--goal` a place, `--early` and `--late` are gain and top speed, and `--meter` is the
   speed from which it grows, by how much, and when it is full. All are decimal.
-- He starts at 256. The other 512 are the allowance.
+- He starts at 256. The other 384 are the allowance of *routine*.
 - It prints the number of frames. Nothing in `--late` may be less than in `--early`, as the theorem needs that; otherwise it refuses.
 - `--limit` (1000000) ends the count. The answer is then the limit, which is still a lower bound. So is an answer that ends early
   because a number got too large.

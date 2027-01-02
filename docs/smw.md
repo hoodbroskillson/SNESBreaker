@@ -61,7 +61,7 @@ was checked by `tools/smw/addresses.py` except where it says otherwise.
 | 0017, 0018 | the same for A X L R (M) | as said |
 | 0071 | what holds the player: 0 nothing, 9 dying (M) | 9 when he walks into a Koopa |
 | 0072 | in the air: 0B rising, 24 falling (M) | as said |
-| 007B | speed to the right, signed, 1/16 dot a frame (M) | 23 hex running; 31 hex at the most |
+| 007B | speed to the right, signed, 1/16 dot a frame (M) | 24 hex running; 30 with a full run meter; 35 at the most, see [bound.md](bound.md) |
 | 007D | speed down, signed (M) | -62 six frames into a jump |
 | 0094, 0096 | player's x and y in the level, 16 bits (M) | 16 and 352 at the start |
 | 00D1, 00D3 | the same, one frame old (M) | equal to the last frame's 0094 and 0096 |

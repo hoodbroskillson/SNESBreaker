@@ -1,6 +1,7 @@
 """Tests the rules from which docs/bound.md gets its lower bound, for the first hall of Bowser's castle.
 
     python3 -I tools/smw/bound.py BINARY ROM [--seconds N] [--seed N] [--workers N] [--state FILE]
+                                 [--rules routine|steady]
 
 It plays tools/smw/star-road.sbm up to the hall, which takes most of a minute; --state keeps the state there for the next
 time. From there it first goes on with the movie, and then presses buttons at random, often after running plainly for a
@@ -24,8 +25,11 @@ from play import DYING, LEVEL, read
 HALL = 30150                       # the frame of the movie in which he can first move there
 PLACE, PART, SPEED, METER, TRIGGER, MODE = (0x94, 2), 0x13DA, (0x7A, 2), 0x13E4, 0x71, 0x100
 GOAL = 0x24C0                      # the leftmost place from which door 2 opens. Places count 1/16 pixel
-EXTRA = 512                        # how far he may get in all beyond what the speeds below give, by flight or by walls
-EARLY, LATE = (384, 36 * 256), (1536, 48 * 256)    # gain and top speed, before the run meter is full and after
+# Each has EXTRA, which is how far he may get in all beyond what the speeds give, by walls or flight; then the gain in speed
+# and the top speed, before the run meter was full and after. The speeds of the first are all that the game's routine can give,
+# as speed.py shows. Those of the second are what running keeps up, and hold only as far as they were tested.
+RULES = {"routine": (384, (384, 37 * 256), (1536, 107 * 128)), "steady": (512, (384, 36 * 256), (1536, 48 * 256))}
+EXTRA, EARLY, LATE = RULES["steady"]
 TURN, NEED, RISE, FULL = 1152, 34 * 256 + 1, 2, 112
 WAYS = RIGHT, RIGHT, RIGHT, 0, LEFT, RIGHT | DOWN, DOWN, RIGHT | UP, UP
 BUTTONS = Y, Y, Y, 0, Y | B, Y | B, B, A, A | Y, X
@@ -92,19 +96,12 @@ def test(console, seed, seconds, first):
     return count, found, best, most
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Tests the rules of the lower bound by playing at random.")
-    parser.add_argument("binary")
-    parser.add_argument("rom")
-    parser.add_argument("--seconds", type=float, default=50)
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--workers", type=int, default=os.cpu_count())
-    parser.add_argument("--state", help="where to keep the state at the start of the hall")
-    options = parser.parse_args()
+def consoles_at_hall(options):
+    """A console for each worker, with the start of the hall loaded, and what the movie presses from there on."""
     movie = os.path.join(os.path.dirname(os.path.abspath(__file__)), "star-road.sbm")
     pads = [pad for pad, _ in read(movie)]
     consoles = [Console(options.binary, options.rom) for _ in range(options.workers)]
-    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(options.workers) as pool:
+    with tempfile.TemporaryDirectory() as folder:
         state = options.state or os.path.join(folder, "hall")
         if not os.path.exists(state):
             for at in range(0, HALL, 50):
@@ -112,11 +109,29 @@ def main():
             consoles[0].save_file(state)
         for console in consoles:
             console.load_file(state)
-            console.watch(PLACE, PART, SPEED, METER, TRIGGER, MODE)
-            console.save(0)
+    return consoles, pads[HALL:HALL + LONGEST]
+
+
+def main():
+    global EXTRA, EARLY, LATE
+    parser = argparse.ArgumentParser(description="Tests the rules of the lower bound by playing at random.")
+    parser.add_argument("binary")
+    parser.add_argument("rom")
+    parser.add_argument("--seconds", type=float, default=50)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=os.cpu_count())
+    parser.add_argument("--state", help="where to keep the state at the start of the hall")
+    parser.add_argument("--rules", choices=RULES, default="steady", help="which of the two sets in docs/bound.md")
+    options = parser.parse_args()
+    EXTRA, EARLY, LATE = RULES[options.rules]
+    consoles, pads = consoles_at_hall(options)
+    for console in consoles:
+        console.watch(PLACE, PART, SPEED, METER, TRIGGER, MODE)
+        console.save(0)
+    with ThreadPoolExecutor(options.workers) as pool:
         start = Look(consoles[0].load(0))
         parts = list(pool.map(lambda n: test(consoles[n], options.seed * 1000 + n, options.seconds,
-                                        pads[HALL:HALL + LONGEST] if n == 0 else None), range(len(consoles))))
+                                        pads if n == 0 else None), range(len(consoles))))
     count = sum((part[0] for part in parts), Counter())
     print(f"{count['runs']} runs, {count['frames']} frames, {count['full']} of them after the meter was full")
     for line in [line for part in parts for line in part[1]][:20]:
