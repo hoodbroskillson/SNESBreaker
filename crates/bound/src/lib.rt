@@ -1,0 +1,84 @@
+//! Lower bounds on time from a few rules about one frame.
+//!
+//! A search can show that no input of ten frames wins. For more, this looks only at how far a
+//! player is, how fast, and how full the run meter has been. `Rules` says the most that each of them
+//! can gain in a frame. One who always gains the most is never behind, so the frames that this
+//! fastest one needs are a lower bound for everyone who obeys the rules. docs/bound.md says what is
+//! proved, what is only tested, and for which place in a game.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+#![total]
+
+/// What one frame can bring at most. Speeds count 1/256 of a unit of place a frame.
+#[derive(Clone, Copy)]
+pub struct Phase {
+    /// Place gained on top of the speed, as when a wall pushes him on.
+    pub push: u64,
+    /// Speed gained.
+    pub gain: u64,
+    /// The top speed.
+    pub top: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Rules {
+    /// As long as the meter has never been full and he was never at `mark`,
+    pub early: Phase,
+    /// and from the frame on in which it is, or that begins there.
+    pub late: Phase,
+    pub mark: u64,
+    /// A speed that can be had at once, whatever it was before, as in turning round.
+    pub turn: u64,
+    /// The meter only rises at this speed or more,
+    pub need: u64,
+    /// by this much,
+    pub rise: u64,
+    /// and is full at this.
+    pub full: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pace {
+    /// How far, in the units in which the game keeps places.
+    pub place: u64,
+    pub speed: u64,
+    /// The fullest that the run meter has been so far.
+    pub meter: u64,
+}
+
+/// One frame of the fastest, or nothing if a number gets too large.
+fn next(rules: &Rules, p: &Pace) -> Option<Pace>
+    ensures fastest { (q : _) → result ≡ Some q → specs.at q ≡ specs.fastest rules.now (specs.at p.now) }
+{
+    let meter = if rules.need <= p.speed { p.meter.checked_add(rules.rise)? } else { p.meter };
+    let phase = if rules.full <= meter || rules.mark <= p.place { rules.late } else { rules.early };
+    let place = p.place.checked_add(p.speed / 256)?.checked_add(phase.push)?;
+    let more = p.speed.checked_add(phase.gain)?;
+    let wish = if more <= rules.turn { rules.turn } else { more };
+    let speed = if wish <= phase.top { wish } else { phase.top };
+    Some(Pace { place, speed, meter })
+}
+
+/// Late nothing is less than early. The theorem needs this of the rules.
+pub fn sane(rules: &Rules) -> bool
+    ensures sane { result ≡ true → specs.Sane rules.now }
+{
+    rules.early.push <= rules.late.push && rules.early.gain <= rules.late.gain && rules.early.top <= rules.late.top
+}
+
+/// A number of frames in which not even the fastest gets to `goal`: after any fewer than this he is
+/// not there. Looks no further than `limit`.
+pub fn fewest(rules: &Rules, start: &Pace, goal: u64, limit: u64) -> u64
+    ensures before { specs.Before rules.now (specs.at start.now) goal result }
+{
+    let mut p = *start;
+    let mut n = 0;
+    while n < limit && p.place < goal {
+        p = match next(rules, &p) {
+            None => return n,
+            Some(q) => q,
+        };
+        n += 1;
+    }
+    n
+}

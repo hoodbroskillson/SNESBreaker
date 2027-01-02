@@ -5,6 +5,7 @@
 #![targets("x86_64-linux")]
 
 mod boot;
+mod bound;
 mod movie;
 mod pipe;
 mod png;
@@ -70,6 +71,9 @@ fn main() -> ExitCode {
     if args.len() > 2 && args[1] == "search" {
         return search::search(&args[2..]);
     }
+    if args.len() > 2 && args[1] == "bound" {
+        return bound::bound(&args[2..]);
+    }
     let good = if args.len() > 2 && (args[1] == "run" || args[1] == "pipe") {
         match parse(&args[2..]) {
             Some(options) => if args[1] == "pipe" { pipe::pipe(&options) } else { run::run(&options) },
@@ -81,6 +85,7 @@ fn main() -> ExitCode {
     } else {
         say(USAGE);
         say(search::USAGE);
+        say(bound::USAGE);
         false
     };
     if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }

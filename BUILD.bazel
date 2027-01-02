@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "snesbreaker",
     deps = [
+        "//crates/bound",
         "//crates/cart",
         "//crates/search",
         "//crates/snes",

@@ -14,7 +14,7 @@ traces() {
         python3 -I tests/traces.py spc "$roms/spc700/v1" "$logs/traces/spc" &&
         python3 -I tests/test_cpu.py "$(tool cpucheck)" "$(tool spccheck)" "$logs/traces"
 }
-names=(traces timing picture sound search state leap)
+names=(traces timing picture sound search state leap bound)
 mkdir -p "$logs/traces/cpu" "$logs/traces/spc"
 traces > "$logs/traces.log" 2>&1 & pids=($!)
 python3 -I tests/test_timing.py > "$logs/timing.log" 2>&1 & pids+=($!)
@@ -23,6 +23,7 @@ python3 -I tests/test_sound.py "$SNESBREAKER" > "$logs/sound.log" 2>&1 & pids+=(
 python3 -I tests/test_search.py "$SNESBREAKER" > "$logs/search.log" 2>&1 & pids+=($!)
 python3 -I tests/test_state.py "$(tool statecheck)" > "$logs/state.log" 2>&1 & pids+=($!)
 python3 -I tests/test_leap.py "$SNESBREAKER" > "$logs/leap.log" 2>&1 & pids+=($!)
+python3 -I tests/test_bound.py "$SNESBREAKER" > "$logs/bound.log" 2>&1 & pids+=($!)
 bad=0
 for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then echo "pass  ${names[$i]}"; else echo "FAIL  ${names[$i]}"; bad=1; fi

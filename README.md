@@ -46,7 +46,9 @@ It needs x86-64 Linux and your own dumps of your own cartridges. None are here, 
 The sound unit's 64-byte boot ROM is not here. `--ipl FILE` takes a dump; without it a stand-in written
 for this project speaks the same protocol with slightly different timing.
 
-What an answer of `search` means, and what it does not, is in [docs/search.md](docs/search.md). The
+What an answer of `search` means, and what it does not, is in [docs/search.md](docs/search.md). A first lower bound of more than
+a hundred frames, for one hall of Super Mario World and under rules that are tested but not proved, is in
+[docs/bound.md](docs/bound.md). The
 first game being worked on is Super Mario World: [docs/smw.md](docs/smw.md). A movie found by
 search, `tools/smw/star-road.sbm`, plays it from power on through Star World and Bowser to the credits, in 43621 frames.
 `tools/smw/star-road-glitched.sbm` takes the same route with glitches, in 42884.

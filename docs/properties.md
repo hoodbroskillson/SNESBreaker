@@ -4,7 +4,7 @@ A search takes two savestates with equal bytes for the same state, and drops one
 
 There are four kinds of knowledge, from strong to weak:
 
-1. **Verdict**: Rattle proves the crate in a build with Bazel. *No build of this project has done that yet, so nothing below is proved in that sense.*
+1. **Verdict**: Rattle proves the crate in a build with Bazel. The run “Check proofs and tests” on GitHub does that for every change to the code. A commit for which it passed has all of the next section proved in this sense.
 2. **Trial**: `tools/trial.py CRATE` accepts the crate. It runs the same prover, but trusts its own caches and does not link or check the final theorem. Treat it as strong evidence only.
 3. **Tested**: a program compared results on many cases.
 4. **Argued**: the reason is in a comment, and nothing checks it.
@@ -13,7 +13,7 @@ The proofs are about the model, that is the crates under `crates/`. That the mod
 
 ## Accepted by the trial
 
-All seven crates: `codec`, `cpu`, `spc`, `apu`, `ppu`, `cart`, `snes`.
+All nine crates: `codec`, `cpu`, `spc`, `apu`, `ppu`, `cart`, `snes`, `search`, `bound`.
 
 **No crash and no endless loop.** Every function returns for every argument that its contract allows: no index out of range, no overflow, no division by zero. So one step of the console always ends, whatever the ROM holds and whatever a loaded state holds.
 
@@ -39,6 +39,10 @@ For the last two chips, `Valid` is a condition. It is not shown that running kee
 - CPU: `mode`, `step` and `held` are always below 64, 16 and 2^24. SPC700: `mode` and `step` are below 64 and 16. So the decode tables never give a mode out of range.
 - While an instruction's first byte is fetched, the pins of either processor are fixed by the program counter (and bank) alone. Nothing else in the state can show there.
 - CPU: after any cycle, the remembered NMI and IRQ lines are the ones just given. After a cycle with reset, the listed registers have their reset values.
+
+**Nobody is ahead of the fastest** (`crates/bound`). Whoever obeys five rules about place, speed and run meter in every frame is
+never ahead of the one who always takes the most, and `fewest` counts a number of frames before which not even that one is at the
+goal. Whether a game obeys the rules is tested only: [bound.md](bound.md).
 
 ## Tested only
 

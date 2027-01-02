@@ -1,0 +1,76 @@
+-- The fastest player that the rules allow, and what it is to obey them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bound.types use Pace, Phase, Rules
+from RattleGenerated.Prelude use List, [], length, ◌∷◌, ◌≡◌, ⊤
+from native.Bool use leb
+from std.Bool use cond
+
+-- A pace in whole numbers of any size.
+pub record At : Type 0 where
+    pub place : ℕ
+    pub speed : ℕ
+    pub meter : ℕ
+
+abbrev pub at : Pace → At
+at p = record { place = p.place; speed = p.speed; meter = p.meter }
+
+-- What holds in a frame that begins at place x and ends with the meter at m.
+abbrev pub phase : Rules → ℕ → ℕ → Phase
+phase r x m = cond (leb r.full m) r.late (cond (leb r.mark x) r.late r.early)
+
+-- Late nothing is less than early.
+abbrev pub Sane : Rules → Type 0
+Sane r = (r.early.push ≤ r.late.push) × (r.early.gain ≤ r.late.gain) × (r.early.top ≤ r.late.top)
+
+-- The most speed there can be after a frame that began at speed v, but for the top.
+abbrev pub wish : Rules → ℕ → ℕ → ℕ → ℕ
+wish r x m v = cond (leb (v + (phase r x m).gain) r.turn) r.turn (v + (phase r x m).gain)
+
+abbrev pub fuller : Rules → At → ℕ
+fuller r a = cond (leb r.need a.speed) (a.meter + r.rise) a.meter
+
+abbrev pub capped : ℕ → ℕ → ℕ
+capped v c = cond (leb v c) v c
+
+-- One frame in which everything is gained that the rules allow.
+abbrev pub fastest : Rules → At → At
+fastest r a = record {
+    place = a.place + a.speed / 256 + (phase r a.place (fuller r a)).push;
+    speed = capped (wish r a.place (fuller r a) a.speed) (phase r a.place (fuller r a)).top;
+    meter = fuller r a
+}
+
+abbrev pub after : Rules → At → ℕ → At
+after r a zero = a
+after r a (suc n) = fastest r (after r a n)
+
+-- After any fewer than n frames not even the fastest is at the goal.
+abbrev pub Before : Rules → At → ℕ → ℕ → Type 0
+Before r a goal n = (k : ℕ) → k < n → (after r a k).place < goal
+
+-- ---- Any player
+
+-- A game with a step for each input, in which one can see how far a player is, how fast, and how
+-- full the meter has been so far.
+pub record Race : Type 1 where
+    pub State : Type 0
+    pub step : State → ℕ → State
+    pub look : State → At
+
+-- From `a` to `b` in one frame, by the rules.
+abbrev pub Obeys : Rules → At → At → Type 0
+Obeys r a b =
+    (b.place ≤ a.place + a.speed / 256 + (phase r a.place b.meter).push)
+    × (b.speed ≤ wish r a.place b.meter a.speed)
+    × (b.speed ≤ (phase r a.place b.meter).top)
+    × (b.meter ≤ a.meter + r.rise)
+    × (a.meter < b.meter → r.need ≤ a.speed)
+
+-- Every frame of this input obeys the rules.
+abbrev pub Fair : (g : Race) → Rules → g.State → List ℕ → Type 0
+Fair g r s [] = ⊤
+Fair g r s (p ∷ ps) = Obeys r (g.look s) (g.look (g.step s p)) × Fair g r (g.step s p) ps
+
+abbrev pub play : (g : Race) → g.State → List ℕ → g.State
+play g s [] = s
+play g s (p ∷ ps) = play g (g.step s p) ps

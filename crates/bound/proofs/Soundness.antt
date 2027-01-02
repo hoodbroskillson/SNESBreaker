@@ -1,0 +1,48 @@
+-- Nobody who obeys the rules is ever ahead of the fastest.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bound.specs use At, Before, Fair, Obeys, Race, Sane, after, capped, fastest, fuller, phase, play, wish
+from Rattle.bound.types use Rules
+from RattleGenerated.Prelude use List, [], length, ◌∷◌, ◌≡◌
+from std.Path use refl, subst, sym
+
+-- `a` is behind `b`, or level with it, in all three.
+abbrev Behind : At → At → Type 0
+Behind a b = (a.place ≤ b.place) × (a.speed ≤ b.speed) × (a.meter ≤ b.meter)
+
+mono : (r : Rules) → Sane r → (x y m n v w : ℕ) → x ≤ y → m ≤ n → v ≤ w →
+    ((phase r x m).push ≤ (phase r y n).push) × ((phase r x m).top ≤ (phase r y n).top) × (wish r x m v ≤ wish r y n w)
+mono r sane x y m n v w far le le' =
+    (grind only (sane, far, le), grind only (sane, far, le), grind only (sane, far, le, le'))
+
+capped-most : (x v c w d : ℕ) → x ≤ v → x ≤ c → v ≤ w → c ≤ d → x ≤ capped w d
+capped-most x v c w d a b e f = grind only (a, b, e, f)
+
+keeps-up : (r : Rules) → Sane r → (a a' b : At) → Behind a b → Obeys r a a' → Behind a' (fastest r b)
+keeps-up r sane a a' b behind obeys =
+    let full : a'.meter ≤ fuller r b = grind only (behind, obeys) in
+    let all = mono r sane a.place b.place a'.meter (fuller r b) a.speed b.speed behind.0 full behind.1 in
+    (omega only (behind.0, behind.1, obeys.0, all.0),
+     capped-most a'.speed (wish r a.place a'.meter a.speed) (phase r a.place a'.meter).top
+        (wish r b.place (fuller r b) b.speed) (phase r b.place (fuller r b)).top obeys.1 obeys.2 all.2 all.1,
+     full)
+
+shift : (r : Rules) (a : At) (n : ℕ) → after r (fastest r a) n ≡ after r a (suc n)
+shift r a zero = refl
+shift r a (suc n) = subst (λ x. fastest r (after r (fastest r a) n) ≡ fastest r x) (shift r a n) refl
+
+never-ahead : (g : Race) (r : Rules) → Sane r → (ps : List ℕ) (s : g.State) (b : At) →
+    Behind (g.look s) b → Fair g r s ps → Behind (g.look (play g s ps)) (after r b (length ps))
+never-ahead g r sane [] s b behind _ = behind
+never-ahead g r sane (p ∷ ps) s b behind fair =
+    let now = keeps-up r sane (g.look s) (g.look (g.step s p)) b behind fair.0 in
+    let end = never-ahead g r sane ps (g.step s p) (fastest r b) now fair.1 in
+    subst (Behind (g.look (play g s (p ∷ ps)))) (shift r b (length ps)) end
+
+-- The theorem. `Before` is what `fewest` ensures of its result n: an input of fewer than n frames
+-- that obeys the rules in each of them does not get to the goal.
+pub sound : (g : Race) (r : Rules) → Sane r → (s : g.State) (goal n : ℕ) →
+    Before r (g.look s) goal n → (ps : List ℕ) → Fair g r s ps → length ps < n →
+    (g.look (play g s ps)).place < goal
+sound g r sane s goal n before ps fair lt =
+    let end = never-ahead g r sane ps s (g.look s) (omega, omega, omega) fair in
+    omega only (end.0, before (length ps) lt)

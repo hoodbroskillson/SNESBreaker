@@ -1,0 +1,85 @@
+//! `snesbreaker bound`: how many frames even the fastest needs that some rules allow. See docs/bound.md.
+#![dialect(Rust)]
+
+use crate::{number, print, say};
+use bound::{Pace, Phase, Rules, fewest, sane};
+use std::process::ExitCode;
+
+pub const USAGE: &str = "       snesbreaker bound --start PLACE,SPEED,METER --goal PLACE --early PUSH,GAIN,TOP --late PUSH,GAIN,TOP
+           --mark PLACE --turn SPEED --meter NEED,RISE,FULL
+           [--limit FRAMES]
+         All decimal. Speeds count 1/256 of a unit of place a frame.
+";
+
+fn numbers(text: &str) -> Option<Vec<u64>> {
+    let mut all = Vec::new();
+    for word in text.split(',') {
+        all.push(number(word, 10)?);
+    }
+    Some(all)
+}
+
+fn three(text: &str) -> Option<(u64, u64, u64)> {
+    let all = numbers(text)?;
+    if all.len() == 3 { Some((all[0], all[1], all[2])) } else { None }
+}
+
+fn phase(text: &str) -> Option<Phase> {
+    let (push, gain, top) = three(text)?;
+    Some(Phase { push, gain, top })
+}
+
+struct Job {
+    rules: Rules,
+    start: Pace,
+    goal: u64,
+    limit: u64,
+}
+
+fn parse(args: &[String]) -> Option<Job> {
+    let (mut start, mut goal, mut early, mut late) = (None, None, None, None);
+    let (mut mark, mut turn, mut meter) = (None, None, None);
+    let mut limit = 1000000;
+    let mut i = 0;
+    while i + 1 < args.len() {
+        let value = args[i + 1].as_str();
+        match args[i].as_str() {
+            "--start" => start = Some(three(value)?),
+            "--goal" => goal = Some(number(value, 10)?),
+            "--early" => early = Some(phase(value)?),
+            "--late" => late = Some(phase(value)?),
+            "--mark" => mark = Some(number(value, 10)?),
+            "--turn" => turn = Some(number(value, 10)?),
+            "--meter" => meter = Some(three(value)?),
+            "--limit" => limit = number(value, 10)?,
+            _ => return None,
+        }
+        i += 2;
+    }
+    if i != args.len() {
+        return None;
+    }
+    let (place, speed, full_so_far) = start?;
+    let (need, rise, full) = meter?;
+    Some(Job {
+        rules: Rules { early: early?, late: late?, mark: mark?, turn: turn?, need, rise, full },
+        start: Pace { place, speed, meter: full_so_far },
+        goal: goal?,
+        limit,
+    })
+}
+
+pub fn bound(args: &[String]) -> ExitCode {
+    let Some(job) = parse(args) else {
+        say("usage:\n");
+        say(USAGE);
+        return ExitCode::FAILURE;
+    };
+    if !sane(&job.rules) {
+        say("snesbreaker: nothing in --late may be less than in --early\n");
+        return ExitCode::FAILURE;
+    }
+    let frames = fewest(&job.rules, &job.start, job.goal, job.limit);
+    print(&format!("{frames}\n"));
+    ExitCode::SUCCESS
+}

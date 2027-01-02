@@ -20,7 +20,8 @@ crates := codec=crates/codec/src/lib.rt,core,std \
           ppu=crates/ppu/src/lib.rt,core,std,codec \
           cart=crates/cart/src/lib.rt,core,std,codec \
           snes=crates/snes/src/lib.rt,core,std,codec,cpu,apu,ppu,cart \
-          search=crates/search/src/lib.rt,core,std,codec,snes
+          search=crates/search/src/lib.rt,core,std,codec,snes \
+          bound=crates/bound/src/lib.rt,core,std
 
 # The harnesses that tests drive: see each one's first lines under tools.
 .PHONY: dev cpucheck spccheck statecheck
@@ -28,7 +29,7 @@ dev cpucheck spccheck statecheck: flags = -O3 --whole-program
 dev:
 	mkdir -p $(OUT)
 	$(build) --crate-name snesbreaker --output $(OUT)/snesbreaker $(library) $(crates) \
-		snesbreaker=src/main.rt,core,std,cart,snes,search
+		snesbreaker=src/main.rt,core,std,cart,snes,search,bound
 
 cpucheck:
 	mkdir -p $(OUT)

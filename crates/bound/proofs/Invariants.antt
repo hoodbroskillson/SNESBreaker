@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.bound.crate.given use fewest-given
+from Rattle.bound.specs use Before, after, at
+from RattleGenerated.Prelude use ◌≡◌
+
+-- p is where the fastest is after n frames, and he was not at the goal before.
+abbrev pub fewest {𝓁} : fewest-given {𝓁, _}
+fewest = record {
+    loop-n = λ now. (now.n ≤ now.limit)
+        × (at now.p ≡ after now.rules.now (at now.start.now) now.n)
+        × Before now.rules.now (at now.start.now) now.goal now.n;
+    loop-n-measure = λ now. now.limit - now.n;
+}
