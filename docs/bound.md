@@ -59,7 +59,7 @@ that he is not there after 156 frames, so he needs 157.
 
 Where a push can happen at all is known in outline. The hall has three things with right-hand edges at his height before the goal, the two
 number signs and the block between them. Elsewhere his body would have to be in the floor or the ceiling, and it was seen only in
-the moment in which he hits the ceiling, or the block from below: 4 times in some 500,000 frames. That is tested, not shown.
+the moment in which he hits the ceiling, or the block from below: 4 times in roughly 140,000 frames. That is tested, not shown.
 
 ## Every way through the game's code
 
