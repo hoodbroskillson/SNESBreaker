@@ -28,7 +28,7 @@ GOAL = 0x24C0                      # the leftmost place from which door 2 opens.
 # Each has EXTRA, which is how far he may get in all beyond what the speeds give, by walls or flight; then the gain in speed
 # and the top speed, before the run meter was full and after. The speeds of the first are all that the game's routine can give,
 # as speed.py shows. Those of the second are what running keeps up, and hold only as far as they were tested.
-RULES = {"routine": (384, (384, 37 * 256), (1536, 107 * 128)), "steady": (512, (384, 36 * 256), (1536, 48 * 256))}
+RULES = {"routine": (384, (384, 37 * 256), (1536, 107 * 128)), "steady": (704, (384, 36 * 256), (1536, 48 * 256))}
 EXTRA, EARLY, LATE = RULES["steady"]
 TURN, NEED, RISE, FULL = 1152, 34 * 256 + 1, 2, 112
 WAYS = RIGHT, RIGHT, RIGHT, 0, LEFT, RIGHT | DOWN, DOWN, RIGHT | UP, UP

@@ -13,7 +13,7 @@ The movie needs 222 frames. There are three bounds, from the one that takes leas
 | --- | --- | --- |
 | *routine*, with a wall pushing him in every frame | **157 frames** | every way through the game's own code for speed, run meter, place and walls was tried |
 | *routine* | **197 frames** | the same, but how often walls push is tested |
-| *steady* | **208 frames** | tested only |
+| *steady* | **204 frames** | tested only |
 
 What holds for all:
 
@@ -41,7 +41,7 @@ that.
 | | Top speed, early | late | Allowance |
 | --- | --- | --- | --- |
 | *routine* | 9472, or 37 sixteenths of a pixel a frame | 13696, or 53.5 | 24 pixels |
-| *steady* | 9216, or 36 | 12288, or 48 | 32 pixels |
+| *steady* | 9216, or 36 | 12288, or 48 | 44 pixels |
 
 **The allowance.** Edges of walls push him on by up to a pixel a frame on top of his speed. So the place is the furthest that he has
 been, plus what is left of an allowance for a whole crossing. A push then uses up what he was given at the start. In *steady* the
@@ -49,9 +49,11 @@ allowance is also for speed above the top, which then counts as the top: running
 and flight reaches 51.
 
 The allowance is the weakest rule, as nothing proves it. Under *routine* the most ever used was 8 pixels of 24, from two walls in
-one crossing. Under *steady* it was 14.5 pixels of 32
-at most, in 28 beam searches that wanted just that, and 9.5 when he was to fly as early as he can. Flight costs more on the way up than
-it brings, which is why it does not add up.
+one crossing. Under *steady* it was 14.5 pixels of 44
+at most, in 28 beam searches that wanted just that, and 9.5 when he was to fly as early as he can. In the low hall taking off costs more than
+flight brings. But in a level with an open sky he keeps up 51.5 for hundreds of frames, as `ideal.py` below shows in level 15. So the
+44 pixels are made to cover that here too: running at 37 until the meter is full, then flight at 51.5 to the end, and the 8 pixels from
+walls, come to 41. (This page gave 208 frames with an allowance of 32 pixels for a while. That was too little for such a flight.)
 
 **Without an allowance.** A wall pushes by one pixel a frame at most. So to show that he cannot be there within N frames, let him start
 N pixels further on, and take one pixel back after each frame: a push then only makes up for what is taken. With N = 156 the theorem says
@@ -99,6 +101,33 @@ the meter was full.
 
 Random play finds what is common, not what is rare. Glitches that take long to set up, such as being moved through walls, would
 hardly be met this way.
+
+## The rest of the route
+
+    python3 -I tools/smw/ideal.py BINARY ROM tools/smw/star-road.sbm --places
+
+This measures every room of the movie against the *steady* speeds on flat and empty ground, without an allowance. It is a
+yardstick and no bound, since in the other rooms the rules were not tested, and slopes, springs and enemies can give more.
+Long flight does, too: with the cape he goes at 51.5 where running gives 48, and catches up by a frame in fourteen.
+It tells where time goes. Of the rooms that are mostly a run in one direction:
+
+| Room | Frames to its far end | Yardstick | Behind | Why |
+| --- | --- | --- | --- | --- |
+| Level 2A | 1633 | 1630 | 3 |  |
+| Level 27 | 1724 | 1716 | 8 | a jump to a higher ledge early on |
+| Level 26, first | 1018 | 940 | 78 | some 40 in the pipe at the end, 16 in the water at x = 5F5, which is too wide for a jump |
+| Level 25, Iggy's castle, first | 803 | 677 | 126 | two pits of lava under a low ceiling, crossed along a fence in short jumps |
+| Level 15 | 1600 | 1561 | 39 | about 80 to get the feather and stand still while it works. Flying then wins half of it back |
+| Level 13, first | 554 | 431 | 123 | has to go back to get under a brick wall |
+| Level 13, second | 434 | 414 | 20 | the turn at the start |
+| Level 59 | 1199 | 1170 | 29 | turns back at x = D37, near the end |
+| Level 31, first hall | 220 | 218 | 2 |  |
+| Level 31, second hall | 349 | 346 | 3 |  |
+| Level 31, third hall | 379 | 348 | 31 | blocks and statues near the start keep the run meter from filling. A new search came out at the same frame |
+| Level 31, last before the roof | 713 | 670 | 43 | no single place |
+
+So nearly all that is left in these rooms is in the shape of the levels. The rooms that are not in the table are swum, scroll by
+themselves, wait for something or go back and forth, and this says nothing about them.
 
 ## The command
 
