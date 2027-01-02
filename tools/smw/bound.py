@@ -24,8 +24,8 @@ from play import DYING, LEVEL, read
 HALL = 30150                       # the frame of the movie in which he can first move there
 PLACE, PART, SPEED, METER, TRIGGER, MODE = (0x94, 2), 0x13DA, (0x7A, 2), 0x13E4, 0x71, 0x100
 GOAL = 0x24C0                      # the leftmost place from which door 2 opens. Places count 1/16 pixel
-PUSHES = 384                       # how far walls may push him on in all
-EARLY, LATE = (384, 37 * 256), (1536, 52 * 256 - 128)    # gain and top speed, before the run meter is full and after
+EXTRA = 512                        # how far he may get in all beyond what the speeds below give, by flight or by walls
+EARLY, LATE = (384, 36 * 256), (1536, 48 * 256)    # gain and top speed, before the run meter is full and after
 TURN, NEED, RISE, FULL = 1152, 34 * 256 + 1, 2, 112
 WAYS = RIGHT, RIGHT, RIGHT, 0, LEFT, RIGHT | DOWN, DOWN, RIGHT | UP, UP
 BUTTONS = Y, Y, Y, 0, Y | B, Y | B, B, A, A | Y, X
@@ -35,14 +35,16 @@ LONGEST = 225
 class Look:
     """What the theorem sees: how far he has been, how fast he goes either way, and how full the meter has been.
 
-    The place has the pushes still to come added to it, so one who is pushed only uses what he already had."""
+    Speed above the top counts as the top. What he gets from it all the same, or from a push, comes out of EXTRA, and
+    what is left of that is part of the place: who takes it only uses what he already had."""
     def __init__(self, seen, before=None):
         place, part, speed, meter = (int.from_bytes(each, "little") for each in seen[:4])
         self.reached = place * 16 + part // 16 if place < 0x8000 else 0
-        self.speed, self.meter, self.left = min(speed, 0x10000 - speed), meter, PUSHES
+        self.meter, self.left = meter, EXTRA
         if before:
             self.reached, self.meter = max(self.reached, before.reached), max(self.meter, before.meter)
             self.left = before.left - max(0, self.reached - before.reached - before.speed // 256)
+        self.speed = min(speed, 0x10000 - speed, (LATE if self.meter >= FULL else EARLY)[1])
         self.place = self.reached + max(0, self.left)
 
 
@@ -67,7 +69,7 @@ def presses(chance):
 
 
 def test(console, seed, seconds, first):
-    """Counts of frames, runs and broken rules, what was broken, how soon he was at the goal, and how far walls pushed him."""
+    """Counts of frames, runs and broken rules, what was broken, how soon he was at the goal, and how much of EXTRA he used."""
     chance, until, count, found, best, most = random.Random(seed), time.time() + seconds, Counter(), [], None, 0
     while time.time() < until:
         before = Look(console.load(0))
@@ -77,7 +79,7 @@ def test(console, seed, seconds, first):
             now = Look(seen, before)
             count["frames"] += 1
             count["full"] += now.meter >= FULL
-            most = max(most, PUSHES - now.left)
+            most = max(most, EXTRA - now.left)
             for rule in broken(before, now):
                 count[rule] += 1
                 found.append(f"{rule}: {vars(before)} then {vars(now)}, x={int.from_bytes(seen[0], 'little'):X}")
@@ -119,7 +121,7 @@ def main():
     print(f"{count['runs']} runs, {count['frames']} frames, {count['full']} of them after the meter was full")
     for line in [line for part in parts for line in part[1]][:20]:
         print(line)
-    print(f"walls pushed him {max(part[3] for part in parts) / 16} pixels in one run at most; {PUSHES / 16} are allowed")
+    print(f"he got {max(part[3] for part in parts) / 16} pixels beyond the speeds in one run at most; {EXTRA / 16} are allowed")
     words = [",".join(map(str, each)) for each in ((start.place, start.speed, start.meter), EARLY, LATE, (NEED, RISE, FULL))]
     least = subprocess.run([options.binary, "bound", "--start", words[0], "--goal", str(GOAL),
                             "--early", words[1], "--late", words[2], "--turn", str(TURN), "--meter", words[3]],
